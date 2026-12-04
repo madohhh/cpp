@@ -1,0 +1,30 @@
+# 编译生成的中间文件和可执行文件
+build/
+bin/
+obj/
+*.o
+*.obj
+*.exe
+*.out
+*.app
+*.so
+*.a
+*.dll
+*.lib
+
+# CMake 产生的缓存文件
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+
+# IDE 和编辑器配置 (保留 .vscode 的话可以注释掉)
+.vscode/
+.idea/
+.vs/
+*.sln
+*.vcxproj*
+
+# 操作系统生成的文件
+.DS_Store
+Thumbs.db
