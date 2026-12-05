@@ -54,6 +54,10 @@ cmake --build build --config Release
 `data/orders.csv`。CMake 构建后会自动把样例数据复制到可执行文件旁，因此在
 Visual Studio 中直接运行或在资源管理器中双击 `park_app.exe` 都不依赖当前工作目录。
 
+程序启动时会自动把 Windows 控制台的输入、输出代码页切换为 UTF-8；macOS 终端默认
+使用 UTF-8，不需要额外设置。若仍出现“锟斤拷”等乱码，请确认终端字体支持中文，并
+使用 UTF-8 编码保存 CSV 文件。
+
 管理员演示账号默认为：
 
 ```text

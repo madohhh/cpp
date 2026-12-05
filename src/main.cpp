@@ -1,3 +1,4 @@
+#include "console.hpp"
 #include "park_system.hpp"
 #include "text_utils.hpp"
 
@@ -386,6 +387,8 @@ int run_check_mode(int argc, char* argv[]) {
 }
 
 int run(int argc, char* argv[]) {
+    internal::configure_utf8_console();
+
     if (argc >= 2) {
         const std::string first_argument = argv[1];
         if (first_argument == "--help" || first_argument == "-h") {

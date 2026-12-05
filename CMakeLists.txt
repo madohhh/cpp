@@ -19,7 +19,7 @@ add_library(park_core src/park.cpp src/park_system.cpp)
 target_include_directories(park_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(park_core PUBLIC cxx_std_17)
 
-add_executable(park_app src/main.cpp)
+add_executable(park_app src/main.cpp src/console.cpp)
 target_link_libraries(park_app PRIVATE park_core)
 
 # Keep the application's default CSV files next to its executable. This makes
