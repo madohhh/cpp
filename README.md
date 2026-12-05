@@ -115,16 +115,16 @@ id,visitor_name,birth_date,visit_date,ticket_type,day_type,final_price
 │   ├── park.hpp
 │   └── park_system.hpp
 ├── src/
-│   ├── amusement_park.cpp
 │   ├── main.cpp
 │   ├── park.cpp
-│   └── park_system.cpp
+│   ├── park_system.cpp
+│   └── text_utils.hpp
 └── tests/
     └── test_park_core.cpp
 ```
 
-`src/main.cpp` 是仓库初始化时保留的原始入口文件。本程序的入口是
-`src/amusement_park.cpp`，可执行目标为 `park_app`。
+`src/main.cpp` 是唯一程序入口；`src/text_utils.hpp` 集中提供源文件共用的字符串
+清理和 CSV 拆分函数。可执行目标为 `park_app`。
 
 ## 小组成员
 

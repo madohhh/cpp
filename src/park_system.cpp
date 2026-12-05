@@ -1,7 +1,9 @@
 #include "park_system.hpp"
+#include "text_utils.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -14,37 +16,12 @@ constexpr const char* kStockHeader = "ticket_type,available";
 constexpr const char* kOrderHeader =
     "id,visitor_name,birth_date,visit_date,ticket_type,day_type,final_price";
 
-std::string trim(const std::string& text) {
-    const auto first = std::find_if_not(text.begin(), text.end(), [](unsigned char character) {
-        return std::isspace(character) != 0;
-    });
-    if (first == text.end()) {
-        return "";
-    }
-    const auto last = std::find_if_not(text.rbegin(), text.rend(), [](unsigned char character) {
-        return std::isspace(character) != 0;
-    }).base();
-    return std::string(first, last);
-}
-
-std::vector<std::string> split_csv(const std::string& line) {
-    std::vector<std::string> fields;
-    std::stringstream stream(line);
-    std::string field;
-    while (std::getline(stream, field, ',')) {
-        fields.push_back(trim(field));
-    }
-    if (!line.empty() && line.back() == ',') {
-        fields.emplace_back();
-    }
-    return fields;
-}
-
 bool parse_positive_int(const std::string& text, int& value) {
     try {
+        const std::string normalized = internal::trim(text);
         std::size_t consumed = 0;
-        value = std::stoi(trim(text), &consumed);
-        return consumed == trim(text).size() && value > 0;
+        value = std::stoi(normalized, &consumed);
+        return consumed == normalized.size() && value > 0;
     } catch (const std::exception&) {
         return false;
     }
@@ -52,9 +29,10 @@ bool parse_positive_int(const std::string& text, int& value) {
 
 bool parse_price(const std::string& text, double& price) {
     try {
+        const std::string normalized = internal::trim(text);
         std::size_t consumed = 0;
-        price = std::stod(trim(text), &consumed);
-        return consumed == trim(text).size() && std::isfinite(price) &&
+        price = std::stod(normalized, &consumed);
+        return consumed == normalized.size() && std::isfinite(price) &&
                price >= 0.0;
     } catch (const std::exception&) {
         return false;
@@ -160,7 +138,7 @@ bool ParkTicketSystem::create_order(
 
     Order order;
     order.id = next_order_id_++;
-    order.visitor_name = trim(visitor_name);
+    order.visitor_name = internal::trim(visitor_name);
     order.birth_date = birth_date;
     order.visit_date = visit_date;
     order.ticket_type = selection.ticket;
@@ -222,7 +200,7 @@ bool ParkTicketSystem::update_order(
     }
     --inventory_.available[new_index];
 
-    target->visitor_name = trim(visitor_name);
+    target->visitor_name = internal::trim(visitor_name);
     target->birth_date = birth_date;
     target->visit_date = visit_date;
     target->ticket_type = selection.ticket;
@@ -344,10 +322,10 @@ bool ParkTicketSystem::load_inventory(std::string& message) {
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
         }
-        if (trim(line).empty() || trim(line).front() == '#') {
+        if (internal::trim(line).empty() || internal::trim(line).front() == '#') {
             continue;
         }
-        const auto fields = split_csv(line);
+        const auto fields = internal::split_csv(line);
         if (!fields.empty() && fields[0] == "ticket_type") {
             continue;
         }
@@ -363,11 +341,12 @@ bool ParkTicketSystem::load_inventory(std::string& message) {
             return false;
         }
         int quantity = 0;
-        if (!parse_positive_int(fields[1], quantity) && trim(fields[1]) != "0") {
+        if (!parse_positive_int(fields[1], quantity) &&
+            internal::trim(fields[1]) != "0") {
             message = "库存数量必须是非负整数。";
             return false;
         }
-        if (trim(fields[1]) == "0") {
+        if (internal::trim(fields[1]) == "0") {
             quantity = 0;
         }
         const std::size_t index = static_cast<std::size_t>(ticket);
@@ -404,10 +383,10 @@ bool ParkTicketSystem::load_orders(std::string& message) {
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
         }
-        if (trim(line).empty() || trim(line).front() == '#') {
+        if (internal::trim(line).empty() || internal::trim(line).front() == '#') {
             continue;
         }
-        const auto fields = split_csv(line);
+        const auto fields = internal::split_csv(line);
         if (!fields.empty() && fields[0] == "id") {
             continue;
         }
@@ -536,7 +515,7 @@ bool ParkTicketSystem::validate_order_input(
     const Date& visit_date,
     std::string& message
 ) const {
-    const std::string normalized_name = trim(visitor_name);
+    const std::string normalized_name = internal::trim(visitor_name);
     if (normalized_name.empty()) {
         message = "校验失败：游客姓名不能为空。";
         return false;

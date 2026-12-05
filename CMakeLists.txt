@@ -15,8 +15,7 @@ add_library(park_core src/park.cpp src/park_system.cpp)
 target_include_directories(park_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(park_core PUBLIC cxx_std_17)
 
-# src/main.cpp is the original starter file and is intentionally preserved.
-add_executable(park_app src/amusement_park.cpp)
+add_executable(park_app src/main.cpp)
 target_link_libraries(park_app PRIVATE park_core)
 
 # Enable useful compiler warnings without treating them as errors.

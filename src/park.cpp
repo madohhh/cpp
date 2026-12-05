@@ -1,9 +1,11 @@
 #include "park.hpp"
+#include "text_utils.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <exception>
 #include <sstream>
 
 namespace park {
@@ -52,19 +54,6 @@ int day_of_week(const Date& date) {
     ) % 7;
 }
 
-std::string trim(const std::string& text) {
-    const auto first = std::find_if_not(text.begin(), text.end(), [](unsigned char character) {
-        return std::isspace(character) != 0;
-    });
-    if (first == text.end()) {
-        return "";
-    }
-    const auto last = std::find_if_not(text.rbegin(), text.rend(), [](unsigned char character) {
-        return std::isspace(character) != 0;
-    }).base();
-    return std::string(first, last);
-}
-
 }  // namespace
 
 bool operator==(const Date& left, const Date& right) noexcept {
@@ -83,7 +72,7 @@ bool operator<(const Date& left, const Date& right) noexcept {
 }
 
 bool parse_date(const std::string& text, Date& date, std::string& error) {
-    std::string digits = trim(text);
+    std::string digits = internal::trim(text);
     if (digits.size() == 10 && digits[4] == '-' && digits[7] == '-') {
         digits.erase(7, 1);
         digits.erase(4, 1);
@@ -225,7 +214,7 @@ std::string day_type_key(DayType day) {
 
 bool parse_ticket_type(const std::string& text, TicketType& ticket) {
     for (std::size_t index = 0; index < kTicketTypeCount; ++index) {
-        if (trim(text) == kTicketKeys[index]) {
+        if (internal::trim(text) == kTicketKeys[index]) {
             ticket = static_cast<TicketType>(index);
             return true;
         }
@@ -234,15 +223,15 @@ bool parse_ticket_type(const std::string& text, TicketType& ticket) {
 }
 
 bool parse_day_type(const std::string& text, DayType& day) {
-    if (trim(text) == "normal") {
+    if (internal::trim(text) == "normal") {
         day = DayType::Normal;
         return true;
     }
-    if (trim(text) == "peak") {
+    if (internal::trim(text) == "peak") {
         day = DayType::Peak;
         return true;
     }
-    if (trim(text) == "special_peak") {
+    if (internal::trim(text) == "special_peak") {
         day = DayType::SpecialPeak;
         return true;
     }
