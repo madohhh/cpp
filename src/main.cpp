@@ -3,6 +3,7 @@
 
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -16,6 +17,18 @@ using park::Order;
 using park::ParkTicketSystem;
 using park::SpecialRequest;
 using park::TicketType;
+
+std::string executable_data_directory(const char* executable_path) {
+    std::error_code error;
+    std::filesystem::path executable =
+        executable_path != nullptr
+            ? std::filesystem::absolute(executable_path, error)
+            : std::filesystem::current_path(error);
+    if (error) {
+        executable = executable_path != nullptr ? executable_path : ".";
+    }
+    return (executable.parent_path() / "data").string();
+}
 
 std::string read_line(const std::string& prompt) {
     std::cout << prompt;
@@ -385,9 +398,11 @@ int run(int argc, char* argv[]) {
         }
     }
 
+    const std::string data_directory =
+        executable_data_directory(argc > 0 ? argv[0] : nullptr);
     ParkTicketSystem system(
-        argc >= 2 ? argv[1] : "data/stock.csv",
-        argc >= 3 ? argv[2] : "data/orders.csv"
+        argc >= 2 ? argv[1] : data_directory + "/stock.csv",
+        argc >= 3 ? argv[2] : data_directory + "/orders.csv"
     );
     std::string message;
     if (!system.load_data(message)) {

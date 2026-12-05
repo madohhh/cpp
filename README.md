@@ -50,7 +50,9 @@ cmake --build build --config Release
 .\build\Release\park_app.exe .\data\stock.csv .\data\orders.csv
 ```
 
-不传参数时，默认读取 `data/stock.csv` 和 `data/orders.csv`。
+不传参数时，程序从可执行文件所在目录读取 `data/stock.csv` 和
+`data/orders.csv`。CMake 构建后会自动把样例数据复制到可执行文件旁，因此在
+Visual Studio 中直接运行或在资源管理器中双击 `park_app.exe` 都不依赖当前工作目录。
 
 管理员演示账号默认为：
 
@@ -124,7 +126,8 @@ id,visitor_name,birth_date,visit_date,ticket_type,day_type,final_price
 ```
 
 `src/main.cpp` 是唯一程序入口；`src/text_utils.hpp` 集中提供源文件共用的字符串
-清理和 CSV 拆分函数。可执行目标为 `park_app`。
+清理和 CSV 拆分函数。可执行目标为 `park_app`，构建产物旁的 `data/` 是运行时使用的
+数据目录。
 
 ## 小组成员
 

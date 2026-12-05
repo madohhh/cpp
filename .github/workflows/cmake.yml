@@ -37,5 +37,7 @@ jobs:
           name: park_app-${{ matrix.os }}
           path: |
             build/park_app
+            build/data
             build/Release/park_app.exe
+            build/Release/data
           if-no-files-found: error

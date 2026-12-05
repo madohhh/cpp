@@ -18,6 +18,22 @@ target_compile_features(park_core PUBLIC cxx_std_17)
 add_executable(park_app src/main.cpp)
 target_link_libraries(park_app PRIVATE park_core)
 
+# Keep the application's default CSV files next to its executable. This makes
+# the program independent of the working directory used by Visual Studio.
+add_custom_command(
+    TARGET park_app
+    POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/data"
+        "$<TARGET_FILE_DIR:park_app>/data"
+    COMMENT "Copying sample data next to park_app"
+)
+
+set_target_properties(
+    park_app
+    PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+
 # Enable useful compiler warnings without treating them as errors.
 function(enable_project_warnings target)
     if(MSVC)
