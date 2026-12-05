@@ -1,0 +1,3 @@
+id,visitor_name,birth_date,visit_date,ticket_type,day_type,final_price
+100001,张晨,1996-01-01,2026-10-02,standard,special_peak,799.00
+100002,李雨桐,2018-05-20,2026-12-05,child,peak,449.00

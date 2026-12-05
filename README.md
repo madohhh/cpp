@@ -1,68 +1,66 @@
-# 学生成绩信息管理系统
+# 游乐园票务信息管理系统
 
-![Build and test](https://github.com/madohhh/cpp/actions/workflows/cmake.yml/badge.svg)
+> Amusement Park Ticketing System
 
-2026 年 C++ 期末课程设计项目。项目选择**学生成绩管理**作为应用场景，使用自写
-单链表组织核心数据，通过 CSV 文件完成数据加载和保存，并提供键盘交互式菜单。
+这是课程设计的第一次提交，对应 M1 基础版本。项目以 `p1.cpp` 的票种、票价、
+库存和订单功能为基础，重构为模块化 C++17 程序，并修正原始实现中影响可靠性和
+可移植性的关键问题。
 
-## 功能
+## 当前功能
 
-- 用户启动时选择数据文件，也可以运行中切换或创建新的 CSV 文件。
-- 查看全部学生，按学号精确查询，按姓名或班级模糊查询。
-- 新增、修改、删除学生，并对空字段、重复学号和非法成绩给出提示。
-- 按学号、姓名或平均分排序。
-- 统计总人数、最高/最低平均分、各课程平均分、通过人数和通过率。
-- 特色功能：按平均分排名并生成一、二、三等奖学金候选人名单。
-- 每次增删改和排序后自动保存，退出前再次保存。
-- CTest 自动测试核心链表、查询、增删改、排序、统计和 CSV 读写。
+- 游客查看六种票型的常规日、高峰日、特别高峰日价格与余票。
+- 游客按出生日期和入园日期自动获得票种、日期类型和最终票价。
+- 游客可按姓名查询订单；同姓名的多张订单使用唯一订单号区分。
+- 管理员可查看、查询、新增、修改、删除和按票价排序订单。
+- 删除订单自动恢复库存，修改票种时同步调整库存。
+- 管理员可补充库存、按票种统计销量和销售总额。
+- 库存与订单保存为 UTF-8 CSV 文件，退出时自动保存。
+- CTest 自动验证日期、票价、订单生命周期、库存回滚和文件往返。
 
-## 环境要求
+## 相对 p1 的主要修正
 
-- CMake 3.16 或更高版本
-- 支持 C++17 的编译器，如 GCC、Clang 或 MSVC
-- 不需要第三方库
+| p1 问题 | 当前处理 |
+| --- | --- |
+| `char visitorName[20]` 存在溢出风险且不能保留空格 | 改用 `std::string` |
+| 只能按姓名删除，同名订单无法区分 | 增加唯一订单号和按订单号操作 |
+| 删除订单不恢复库存 | 删除时归还对应票种库存 |
+| 修改票种不调整库存 | 先归还旧票，再扣减新票 |
+| 日期仅检查 1～31 日 | 检查大小月、闰年和有效年份 |
+| 周末按普通日处理 | 使用日期算法识别周末；周末及暑期为高峰日 |
+| 60 岁仍按标准票处理 | 调整为 60 岁及以上购买老年票 |
+| 直接读写裸结构体二进制文件 | 改为跨平台、可读的 CSV |
+| `cin >>` 错误后菜单可能反复失败 | 菜单输入使用逐行解析和重试 |
 
-## 编译与运行
+日期类型采用当前 M1 规则：5 月 1～5 日和 10 月 1～7 日为特别高峰日；周末及
+6～8 月为高峰日；其他日期为常规日。
+
+## 编译运行
 
 ```bash
 cmake -S . -B build
 cmake --build build --config Release
-./build/main_app data/sample_students.csv
+./build/park_app data/stock.csv data/orders.csv
 ```
 
-Windows 多配置生成器的输出路径通常带有配置名：
+Windows 多配置生成器：
 
 ```powershell
 cmake -S . -B build
 cmake --build build --config Release
-.\build\Release\main_app.exe .\data\sample_students.csv
+.\build\Release\park_app.exe .\data\stock.csv .\data\orders.csv
 ```
 
-直接运行且不传参数时，程序会要求输入数据文件路径。直接回车使用
-`data/sample_students.csv`。
+不传参数时，默认读取 `data/stock.csv` 和 `data/orders.csv`。
 
-检查数据文件格式：
-
-```bash
-./build/main_app --check data/sample_students.csv
-```
-
-## 操作菜单
+管理员演示账号默认为：
 
 ```text
-1. 加载或切换数据文件
-2. 查看全部学生
-3. 查询学生
-4. 新增学生
-5. 修改学生
-6. 删除学生
-7. 排序
-8. 成绩统计
-9. 奖学金推荐（特色功能）
-0. 保存并退出
+账号：admin
+密码：123456
 ```
 
-输入错误会提示重新输入；查询不到数据时显示“未找到”或“暂无学生记录”等明确提示。
+可以通过环境变量 `PARK_ADMIN_USER` 和 `PARK_ADMIN_PASSWORD` 覆盖。该登录方式仅
+用于课程演示，不适合真实生产环境。
 
 ## 测试
 
@@ -70,75 +68,73 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-测试用例和详细设计见：
+数据检查：
 
-- [测试用例表](docs/测试用例.md)
-- [设计报告](docs/设计报告.md)
-- [开发日志](docs/开发日志.md)
-- [小组分工与贡献表](docs/分工与贡献表.md)
-- [AI 使用说明](docs/AI使用说明.md)
-
-## 样例数据
-
-默认样例文件为 [`data/sample_students.csv`](data/sample_students.csv)，采用 UTF-8
-编码，字段顺序如下：
-
-```csv
-id,name,class_name,programming,mathematics,english
-2026001,张晨,计算机2601,92,88,90
+```bash
+./build/park_app --check data/stock.csv data/orders.csv
 ```
 
-| 字段 | 含义 | 规则 |
-| --- | --- | --- |
-| `id` | 学号 | 非空、全文件唯一，建议使用字符串保存前导零 |
-| `name` | 姓名 | 非空，不能包含英文逗号 |
-| `class_name` | 班级 | 非空，不能包含英文逗号 |
-| `programming` | 程序设计成绩 | 0 到 100 的数字 |
-| `mathematics` | 高等数学成绩 | 0 到 100 的数字 |
-| `english` | 大学英语成绩 | 0 到 100 的数字 |
+## 数据文件
 
-空行和以 `#` 开头的行会被忽略。任意数据行格式错误时，整个文件拒绝加载，当前内存
-数据保持不变。
+库存文件 `data/stock.csv`：
 
-## 目录结构
+```csv
+ticket_type,available
+standard,99
+child,99
+elder,100
+disabled,100
+infant,100
+two_day,100
+```
+
+订单文件 `data/orders.csv`：
+
+```csv
+id,visitor_name,birth_date,visit_date,ticket_type,day_type,final_price
+100001,张晨,1996-01-01,2026-10-02,standard,special_peak,799.00
+```
+
+详细字段、模块和规则见 [M1 设计说明](docs/M1_设计说明.md)。
+
+## 仓库结构
 
 ```text
 .
-├── .github/workflows/cmake.yml
-├── CMakeLists.txt
 ├── data/
-│   └── sample_students.csv
+│   ├── orders.csv
+│   └── stock.csv
 ├── docs/
 │   ├── AI使用说明.md
+│   ├── M1_设计说明.md
 │   ├── 分工与贡献表.md
 │   ├── 开发日志.md
-│   ├── 测试用例.md
-│   └── 设计报告.md
+│   └── 测试用例.md
 ├── include/
 │   ├── linked_list.hpp
-│   ├── student.hpp
-│   └── student_manager.hpp
+│   ├── park.hpp
+│   └── park_system.hpp
 ├── src/
-│   ├── app.cpp
+│   ├── amusement_park.cpp
 │   ├── main.cpp
-│   └── student_manager.cpp
+│   ├── park.cpp
+│   └── park_system.cpp
 └── tests/
-    └── test_core.cpp
+    └── test_park_core.cpp
 ```
 
-`src/main.cpp` 是项目初始化时保留的原始入门文件，本课程设计程序入口为
-`src/app.cpp`。
+`src/main.cpp` 是仓库初始化时保留的原始入口文件。本程序的入口是
+`src/amusement_park.cpp`，可执行目标为 `park_app`。
 
-## 小组成员与分工
+## 小组成员
 
-> 成员姓名、学号和实际分工必须由项目组根据真实贡献补充，不能用自动生成内容代替。
+> 真实成员、学号和分工需由项目组在后续提交前补充，不能由工具代替。
 
-| 成员 | 学号 | 主要负责 | 个人讲解视频 |
-| --- | --- | --- | --- |
-| 待补充 | 待补充 | 待补充 | 待补充 |
+| 成员 | 学号 | 当前阶段工作 |
+| --- | --- | --- |
+| 待补充 | 待补充 | 待补充 |
 
-## 开发过程说明
+## 后续阶段
 
-仓库要求至少 3 个阶段里程碑、不同日期的多次个人提交和个人讲解视频。这些过程性
-材料必须来自真实开发历史，本次代码整理不能追溯或伪造过去的提交日期与成员贡献。
-提交最终版本前，请核对仓库 tag、每位成员的提交记录和视频文件。
+- M2：增加节假日配置、订单恢复测试和更完整的边界数据处理。
+- M3：补充设计报告、更多真实测试记录、成员分工和最终可执行程序。
