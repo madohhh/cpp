@@ -1,30 +1,42 @@
-# 编译生成的中间文件和可执行文件
-build/
-bin/
-obj/
+# Build output
+/build/
+/cmake-build-*/
+/out/
+/bin/
+/obj/
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+CTestTestfile.cmake
+Testing/
+cmake_install.cmake
+compile_commands.json
+install_manifest.txt
+
+# Compiled files
 *.o
 *.obj
 *.exe
 *.out
 *.app
 *.so
+*.dylib
 *.a
 *.dll
 *.lib
 
-# CMake 产生的缓存文件
-CMakeCache.txt
-CMakeFiles/
-cmake_install.cmake
-Makefile
-
-# IDE 和编辑器配置 (保留 .vscode 的话可以注释掉)
+# IDE and editor files
 .vscode/
 .idea/
 .vs/
 *.sln
-*.vcxproj*
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
 
-# 操作系统生成的文件
+# Operating system files
 .DS_Store
 Thumbs.db
+Desktop.ini

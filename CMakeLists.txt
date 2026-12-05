@@ -1,14 +1,32 @@
-# 要求 CMake 最低版本
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.16)
 
-# 项目名称和支持的 C++ 版本（比如 C++17）
-project(TeamProject VERSION 1.0.0 LANGUAGES CXX)
+project(
+    CppStarter
+    VERSION 1.0.0
+    DESCRIPTION "A minimal C++17 starter project"
+    LANGUAGES CXX
+)
+
 set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED True)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-# 包含头文件目录
-include_directories(include)
+add_executable(main_app src/main.cpp)
+target_compile_features(main_app PRIVATE cxx_std_17)
 
-# 将 src 目录下的所有 .cpp 文件编译成可执行文件
-file(GLOB SOURCES "src/*.cpp")
-add_executable(main_app ${SOURCES})
+# Enable useful compiler warnings without treating them as errors.
+if(MSVC)
+    target_compile_options(main_app PRIVATE /W4)
+else()
+    target_compile_options(main_app PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# Register a basic smoke test with CTest.
+include(CTest)
+if(BUILD_TESTING)
+    add_test(NAME main_app_smoke COMMAND main_app)
+    set_tests_properties(
+        main_app_smoke
+        PROPERTIES PASS_REGULAR_EXPRESSION "Hello, World!"
+    )
+endif()
