@@ -128,6 +128,8 @@ id,visitor_name,birth_date,visit_date,ticket_type,day_type,final_price
 
 ## 小组成员
 
+| 姓名| 学号 | 分工 |
+| ---| --- | --- |
 | 周籽熹 | 26123642 | --- |
 | 郑佳隽 | 26123652 | --- |
 | 李子航 | 26123653 | --- |
