@@ -1,0 +1,521 @@
+#include <bits/stdc++.h>
+using namespace std;
+
+// 库存结构
+struct Stock {
+    int standard;
+    int child;
+    int elder;
+    int disabled;
+    int baby;
+    int twoDay;
+};
+Stock stock;
+const char* ticketName[] = {
+    "标准票",
+    "儿童票",
+    "老年票",
+    "残障票",
+    "婴幼儿票",
+    "二日票"
+};
+
+// 订单结构
+struct Order {
+    char visitorName[20];
+    int birth;
+    int visitDay;
+    int teshu;
+    int dayType;
+    double finalPrice;
+};
+
+// 链表结点
+struct Node {
+    Order data;
+    Node* next;
+};
+
+// 库存函数
+void initStock()
+{
+    stock.standard = 100;
+    stock.child = 100;
+    stock.elder = 100;
+    stock.disabled = 100;
+    stock.baby = 100;
+    stock.twoDay = 100;
+}
+
+void saveStock()
+{
+    ofstream ofs("stock.dat", ios::binary);
+    if (!ofs.is_open())
+    {
+        cout << "库存保存失败！" << endl;
+        return;
+    }
+    ofs.write((char*)&stock, sizeof(stock));
+    ofs.close();
+}
+
+void loadStock()
+{
+    ifstream ifs("stock.dat", ios::binary);
+    if (!ifs.is_open())
+    {
+        initStock();
+        cout << "库存文件不存在，默认每种票100张\n";
+        return;
+    }
+    ifs.read((char*)&stock, sizeof(stock));
+    ifs.close();
+}
+
+void showPriceAndStock()
+{
+    cout << "\n===== 票价对照表 + 当前票余量 =====\n";
+    cout << "标准票：常规475｜高峰599｜特别高峰799，剩余：" << stock.standard << "\n";
+    cout << "儿童票：常规356｜高峰449｜特别高峰599，剩余：" << stock.child << "\n";
+    cout << "老年票：常规356｜高峰449｜特别高峰599，剩余：" << stock.elder << "\n";
+    cout << "残障票：常规356｜高峰449｜特别高峰599，剩余：" << stock.disabled << "\n";
+    cout << "婴幼儿票：常规0｜高峰0｜特别高峰0，剩余：" << stock.baby << "\n";
+    cout << "二日票：常规428｜高峰539｜特别高峰719，剩余：" << stock.twoDay << "\n";
+}
+
+int getTicketTypeIndex(int age, int teshu)
+{
+    if (teshu == 2) return 5;
+    if (teshu == 1) return 3;
+    if (age < 3) return 4;
+    if (age >= 3 && age <= 11) return 1;
+    if (age > 60) return 2;
+    return 0;
+}
+
+bool deductStock(int idx)
+{
+    if (idx == 0 && stock.standard > 0) { stock.standard--; return true; }
+    if (idx == 1 && stock.child > 0) { stock.child--; return true; }
+    if (idx == 2 && stock.elder > 0) { stock.elder--; return true; }
+    if (idx == 3 && stock.disabled > 0) { stock.disabled--; return true; }
+    if (idx == 4 && stock.baby > 0) { stock.baby--; return true; }
+    if (idx == 5 && stock.twoDay > 0) { stock.twoDay--; return true; }
+    return false;
+}
+
+void addStock()
+{
+    cout << "\n==== 补票功能 ====\n";
+    cout << "0 标准票\n1 儿童票\n2 老年票\n3 残障票\n4 婴幼儿票\n5 二日票\n";
+    int sel, num;
+    cout << "选择票种类：";
+    cin >> sel;
+    if (sel < 0 || sel > 5)
+    {
+        cout << "选择无效！\n";
+        return;
+    }
+    cout << "输入补充张数：";
+    cin >> num;
+    if (num <= 0)
+    {
+        cout << "补充数量必须大于0！\n";
+        return;
+    }
+    if (sel == 0) stock.standard += num;
+    else if (sel == 1) stock.child += num;
+    else if (sel == 2) stock.elder += num;
+    else if (sel == 3) stock.disabled += num;
+    else if (sel == 4) stock.baby += num;
+    else if (sel == 5) stock.twoDay += num;
+    cout << ticketName[sel] << " 补票成功！\n";
+    saveStock();
+}
+
+// 日期、年龄、票价计算
+void splitDate(int date, int& y, int& m, int& d)
+{
+    y = date / 10000;
+    m = (date / 100) % 100;
+    d = date % 100;
+}
+
+int calcAge(int birthDate, int visitDate)
+{
+    int by, bm, bd, vy, vm, vd;
+    splitDate(birthDate, by, bm, bd);
+    splitDate(visitDate, vy, vm, vd);
+    int age = vy - by;
+    if (vm < bm || (vm == bm && vd < bd)) age--;
+    return age;
+}
+
+int getDayType(int visitDate)
+{
+    int y, m, d;
+    splitDate(visitDate, y, m, d);
+    // 五一、国庆作为特别高峰；周末简化不精确判断，仅作业演示
+    if ((m == 5 && d >= 1 && d <= 5) || (m == 10 && d >= 1 && d <= 7))
+        return 3; //特别高峰
+    // 简易：月份逢 6、7、8 视为高峰
+    if (m == 6 || m == 7 || m == 8)
+        return 2; //高峰
+    return 1; //常规
+}
+
+double calcFinalPrice(int birth, int visitDay, int teshu, int& dayType)
+{
+    dayType = getDayType(visitDay);
+    int age = calcAge(birth, visitDay);
+    if (teshu == 2)
+    {
+        if (dayType == 1) return 428;
+        if (dayType == 2) return 539;
+        return 719;
+    }
+    if (teshu == 1 || age < 3 || (age >= 3 && age <= 11) || age > 60)
+    {
+        if (dayType == 1) return 356;
+        if (dayType == 2) return 449;
+        return 599;
+    }
+    //标准票
+    if (dayType == 1) return 475;
+    if (dayType == 2) return 599;
+    return 799;
+}
+
+// 链表基础操作
+void insertTail(Node*& head, Order data)  
+{
+    Node* newNode = new Node;
+    newNode->data = data;
+    newNode->next = nullptr;
+    if (head == nullptr)
+    {
+        head = newNode;
+        return;
+    }
+    Node* p = head;
+    while (p->next != nullptr)
+    {
+        p = p->next;
+    }
+    p->next = newNode;
+}
+
+void showAll(Node* head)
+{
+    if (head == nullptr)
+    {
+        cout << "暂无订单\n";
+        return;
+    }
+    Node* p = head;
+    cout << "\n====全部订单列表====\n";
+    while (p != nullptr)
+    {
+        cout << "姓名：" << p->data.visitorName
+            << " 生日：" << p->data.birth
+            << " 入园日：" << p->data.visitDay
+            << " 票价：" << p->data.finalPrice << endl;
+        p = p->next;
+    }
+}
+
+void queryOrder(Node* head)
+{
+    char name[20];
+    cout << "输入要查询的游客姓名：";
+    cin >> name;
+    Node* p = head;
+    bool found = false;
+    while (p != nullptr)
+    {
+        if (strcmp(p->data.visitorName, name) == 0)
+        {
+            cout << "查到订单：" << p->data.visitorName
+                << " 票价：" << p->data.finalPrice << endl;
+            found = true;
+        }
+        p = p->next;
+    }
+    if (!found) cout << "未找到该订单\n";
+}
+
+void deleteOrder(Node*& head)
+{
+    char name[20];
+    cout << "输入要删除的游客姓名：";
+    cin >> name;
+    Node* p = head, * pre = nullptr;
+    while (p != nullptr && strcmp(p->data.visitorName, name) != 0)
+    {
+        pre = p;
+        p = p->next;
+    }
+    if (p == nullptr)
+    {
+        cout << "未找到\n";
+        return;
+    }
+    if (pre == nullptr)
+        head = head->next;
+    else
+        pre->next = p->next;
+    delete p;
+    cout << "删除成功\n";
+}
+
+void modifyOrder(Node* head)
+{
+    char name[20];
+    cout << "输入要修改的游客姓名：";
+    cin >> name;
+    Node* p = head;
+    while (p != nullptr && strcmp(p->data.visitorName, name) != 0)
+        p = p->next;
+    if (p == nullptr)
+    {
+        cout << "未找到\n";
+        return;
+    }
+    cout << "输入新生日(YYYYMMDD)：";
+    cin >> p->data.birth;
+    cout << "输入新入园日期(YYYYMMDD)：";
+    cin >> p->data.visitDay;
+    cout << "特殊需求(0普通，1残障，2二日)：";
+    cin >> p->data.teshu;
+    p->data.finalPrice = calcFinalPrice(p->data.birth, p->data.visitDay, p->data.teshu, p->data.dayType);
+    cout << "修改完成，已重新计算票价\n";
+}
+
+void sortByPrice(Node*& head)
+{
+    if (head == nullptr || head->next == nullptr) return;
+    for (Node* i = head; i != nullptr; i = i->next)
+    {
+        for (Node* j = i->next; j != nullptr; j = j->next)
+        {
+            if (i->data.finalPrice > j->data.finalPrice)
+            {
+                Order temp = i->data;
+                i->data = j->data;
+                j->data = temp;
+            }
+        }
+    }
+    cout << "按票价升序排序完成\n";
+}
+
+void statistic(Node* head)
+{
+    int cnt = 0;
+    double sum = 0;
+    Node* p = head;
+    while (p != nullptr)
+    {
+        cnt++;
+        sum += p->data.finalPrice;
+        p = p->next;
+    }
+    cout << "\n统计：订单总数：" << cnt << "，总金额：" << sum << endl;
+}
+
+void saveFile(Node* head, const char* filename)
+{
+    ofstream ofs(filename, ios::binary);
+    Node* p = head;
+    while (p != nullptr)
+    {
+        ofs.write((char*)&p->data, sizeof(Order));
+        p = p->next;
+    }
+    ofs.close();
+    cout << "订单保存完成\n";
+}
+
+void loadFile(Node*& head, const char* filename)
+{
+    ifstream ifs(filename, ios::binary);
+    if (!ifs.is_open())
+    {
+        cout << "订单文件不存在\n";
+        return;
+    }
+    Order ord;
+    while (ifs.read((char*)&ord, sizeof(Order)))
+    {
+        insertTail(head, ord);
+    }
+    ifs.close();
+}
+
+void freeList(Node*& head)
+{
+    Node* p;
+    while (head != nullptr)
+    {
+        p = head;
+        head = head->next;
+        delete p;
+    }
+}
+
+// 新增订单
+void addNewOrder(Node* &head)
+{
+    Order ord;
+    cout << "输入游客姓名：";
+    cin >> ord.visitorName;
+    cout << "请输入8位出生日期(YYYYMMDD)：";
+    cin >> ord.birth;
+    cout << "请输入8位入园日期(YYYYMMDD)：";
+    cin >> ord.visitDay;
+    cout << "特殊需求，残障票按1，购买2日票按2，否则选0：\n";
+    cin >> ord.teshu;
+
+    if (ord.birth < 10000000 || ord.birth > 99999999 || ord.visitDay < 10000000 || ord.visitDay > 99999999)
+    {
+        cout << "!!!输入必须是8位数字，新增订单失败" << endl;
+        return;
+    }
+    int by, bm, bd, vy, vm, vd;
+    splitDate(ord.birth, by, bm, bd);
+    splitDate(ord.visitDay, vy, vm, vd);
+    if (bm < 1 || bm > 12 || bd < 1 || bd > 31 || vm < 1 || vm > 12 || vd < 1 || vd > 31)
+    {
+        cout << "!!!日期非法\n";
+        return;
+    }
+    if (ord.visitDay < ord.birth)
+    {
+        cout << "!!!入园日期不能早于出生日期\n";
+        return;
+    }
+
+    int age = calcAge(ord.birth, ord.visitDay);
+    int ticketIdx = getTicketTypeIndex(age, ord.teshu);
+    if (!deductStock(ticketIdx))
+    {
+        cout << "!!! " << ticketName[ticketIdx] << " 库存不足，无法购票！" << endl;
+        return;
+    }
+
+    ord.finalPrice = calcFinalPrice(ord.birth, ord.visitDay, ord.teshu, ord.dayType);
+    insertTail(head, ord);
+
+    // 重点：下单成功立刻保存订单 + 库存
+    saveFile(head, "order.dat");
+    saveStock();
+
+    cout << ">>>订单创建成功！计算票价：" << ord.finalPrice << endl;
+}
+
+// 用户菜单
+void userMenu(Node* &head)
+{
+    int op;
+    while (true)
+    {
+        cout << "\n========普通用户菜单=========\n";
+        cout << "1 查看票价及票余量\n";
+        cout << "2 新增购票订单\n";
+        cout << "3 查询自己订单\n";
+        cout << "0 返回主菜单\n";
+        cout << "请输入：";
+        cin >> op;
+        if (op == 0) break;
+        switch (op)
+        {
+        case 1: showPriceAndStock(); break;
+        case 2: addNewOrder(head); break;
+        case 3: queryOrder(head); break;
+        default: cout << "无效选项\n";
+        }
+    }
+}
+
+// 管理员菜单
+void adminMenu(Node* &head)
+{
+    string user, pwd;
+    cout << "账号："; cin >> user;
+    cout << "密码："; cin >> pwd;
+    if (user != "admin" || pwd != "123456")
+    {
+        cout << "账号密码错误\n";
+        return;
+    }
+    int op;
+    while (true)
+    {
+        cout << "\n========管理员菜单=========\n";
+        cout << "1 查看全部订单\n";
+        cout << "2 查询订单\n";
+        cout << "3 新增订单\n";
+        cout << "4 删除订单\n";
+        cout << "5 修改订单\n";
+        cout << "6 补票【库存】\n";
+        cout << "7 按票价排序\n";
+        cout << "8 统计订单\n";
+        cout << "9 保存订单到文件\n";
+        cout << "0 退出管理员模式\n";
+        cout << "请输入操作编号：";
+        cin >> op;
+        if (op == 0) break;
+        switch (op)
+        {
+        case 1: showAll(head); break;
+        case 2: queryOrder(head); break;
+        case 3: addNewOrder(head); break;
+        case 4: deleteOrder(head); break;
+        case 5: modifyOrder(head); break;
+        case 6: addStock(); break;
+        case 7: sortByPrice(head); break;
+        case 8: statistic(head); break;
+        case 9: saveFile(head, "order.dat"); break;
+        default: cout << "无效选项\n";
+        }
+    }
+}
+
+int main()
+{
+    loadStock();
+    Node* head = nullptr;
+    const char* dataFile = "order.dat";
+    loadFile(head, dataFile);
+
+    int mainOp;
+    while (true)
+    {
+        cout << "\n=====景区票务信息管理系统=====\n";
+        cout << "1 用户入口\n";
+        cout << "2 管理员登录入口\n";
+        cout << "0 退出系统\n";
+        cout << "请输入：";
+        cin >> mainOp;
+        if (mainOp == 0)
+        {
+            break;
+        }
+        else if (mainOp == 1)
+        {
+            userMenu(head);
+        }
+        else if (mainOp == 2)
+        {
+            adminMenu(head);
+        }
+        else
+        {
+            cout << "无效选项\n";
+        }
+    }
+    saveStock();
+    saveFile(head, dataFile);
+    freeList(head);
+    return 0;
+}
