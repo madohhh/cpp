@@ -21,13 +21,17 @@ class ParkTicketSystem {
 public:
     explicit ParkTicketSystem(
         std::string stock_path = "data/stock.csv",
-        std::string order_path = "data/orders.csv"
+        std::string order_path = "data/orders.csv",
+        std::string holiday_path = "data/holidays.txt"
     );
 
     const LinkedList<Order>& orders() const noexcept;
     const Inventory& inventory() const noexcept;
     const std::string& stock_path() const noexcept;
     const std::string& order_path() const noexcept;
+    const std::string& holiday_path() const noexcept;
+    std::size_t holiday_count() const noexcept;
+    bool has_holiday_config() const noexcept;
 
     bool load_data(std::string& message);
     bool save_data(std::string& message);
@@ -59,6 +63,7 @@ public:
 
 private:
     bool load_inventory(std::string& message);
+    bool load_holidays(std::string& message);
     bool load_orders(std::string& message);
     bool save_inventory(std::string& message);
     bool save_orders(std::string& message);
@@ -71,8 +76,11 @@ private:
 
     std::string stock_path_;
     std::string order_path_;
+    std::string holiday_path_;
     LinkedList<Order> orders_;
     Inventory inventory_;
+    HolidayCalendar custom_holidays_;
+    bool holiday_config_loaded_ = false;
     int next_order_id_ = 100001;
 };
 

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 
 project(
     AmusementParkTicketing
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "A linked-list based amusement park ticketing system"
     LANGUAGES CXX
 )
@@ -63,6 +63,7 @@ if(BUILD_TESTING)
             --check
             "${CMAKE_CURRENT_SOURCE_DIR}/data/stock.csv"
             "${CMAKE_CURRENT_SOURCE_DIR}/data/orders.csv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/holidays.txt"
     )
     set_tests_properties(
         sample_data_check

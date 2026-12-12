@@ -123,7 +123,15 @@ int calculate_age(const Date& birth_date, const Date& visit_date) {
     return age;
 }
 
-DayType classify_day(const Date& visit_date) {
+DayType classify_day(
+    const Date& visit_date,
+    const HolidayCalendar& custom_holidays
+) {
+    if (std::find(custom_holidays.begin(), custom_holidays.end(), visit_date) !=
+        custom_holidays.end()) {
+        return DayType::SpecialPeak;
+    }
+
     const bool may_day_holiday =
         visit_date.month == 5 && visit_date.day >= 1 && visit_date.day <= 5;
     const bool national_day_holiday =
@@ -149,7 +157,8 @@ bool select_ticket(
     const Date& visit_date,
     SpecialRequest special,
     TicketSelection& selection,
-    std::string& error
+    std::string& error,
+    const HolidayCalendar& custom_holidays
 ) {
     if (visit_date < birth_date) {
         error = "入园日期不能早于出生日期。";
@@ -175,7 +184,7 @@ bool select_ticket(
         ticket = TicketType::Elder;
     }
 
-    const DayType day = classify_day(visit_date);
+    const DayType day = classify_day(visit_date, custom_holidays);
     selection = {ticket, day, ticket_price(ticket, day)};
     return true;
 }

@@ -41,9 +41,14 @@ bool parse_price(const std::string& text, double& price) {
 
 }  // namespace
 
-ParkTicketSystem::ParkTicketSystem(std::string stock_path, std::string order_path)
+ParkTicketSystem::ParkTicketSystem(
+    std::string stock_path,
+    std::string order_path,
+    std::string holiday_path
+)
     : stock_path_(std::move(stock_path)),
       order_path_(std::move(order_path)),
+      holiday_path_(std::move(holiday_path)),
       inventory_(default_inventory()) {}
 
 const LinkedList<Order>& ParkTicketSystem::orders() const noexcept {
@@ -62,18 +67,38 @@ const std::string& ParkTicketSystem::order_path() const noexcept {
     return order_path_;
 }
 
+const std::string& ParkTicketSystem::holiday_path() const noexcept {
+    return holiday_path_;
+}
+
+std::size_t ParkTicketSystem::holiday_count() const noexcept {
+    return custom_holidays_.size();
+}
+
+bool ParkTicketSystem::has_holiday_config() const noexcept {
+    return holiday_config_loaded_;
+}
+
 bool ParkTicketSystem::load_data(std::string& message) {
     const Inventory original_inventory = inventory_;
     const LinkedList<Order> original_orders = orders_;
+    const HolidayCalendar original_holidays = custom_holidays_;
+    const bool original_holiday_state = holiday_config_loaded_;
     const int original_next_id = next_order_id_;
 
-    if (!load_inventory(message) || !load_orders(message)) {
+    if (!load_inventory(message) || !load_holidays(message) ||
+        !load_orders(message)) {
         inventory_ = original_inventory;
         orders_ = original_orders;
+        custom_holidays_ = original_holidays;
+        holiday_config_loaded_ = original_holiday_state;
         next_order_id_ = original_next_id;
         return false;
     }
-    message = "数据加载成功。";
+    message = holiday_config_loaded_
+        ? "数据加载成功，已加载 " + std::to_string(custom_holidays_.size()) +
+              " 个自定义节假日。"
+        : "数据加载成功，未找到节假日配置，使用内置节假日规则。";
     return true;
 }
 
@@ -126,7 +151,14 @@ bool ParkTicketSystem::create_order(
     }
 
     TicketSelection selection;
-    if (!select_ticket(birth_date, visit_date, special, selection, message)) {
+    if (!select_ticket(
+            birth_date,
+            visit_date,
+            special,
+            selection,
+            message,
+            custom_holidays_
+        )) {
         return false;
     }
 
@@ -185,7 +217,14 @@ bool ParkTicketSystem::update_order(
     }
 
     TicketSelection selection;
-    if (!select_ticket(birth_date, visit_date, special, selection, message)) {
+    if (!select_ticket(
+            birth_date,
+            visit_date,
+            special,
+            selection,
+            message,
+            custom_holidays_
+        )) {
         return false;
     }
 
@@ -367,6 +406,45 @@ bool ParkTicketSystem::load_inventory(std::string& message) {
     return true;
 }
 
+bool ParkTicketSystem::load_holidays(std::string& message) {
+    std::ifstream input(holiday_path_);
+    if (!input) {
+        custom_holidays_.clear();
+        holiday_config_loaded_ = false;
+        message = "未找到节假日配置：" + holiday_path_;
+        return true;
+    }
+
+    HolidayCalendar loaded;
+    std::string line;
+    std::size_t line_number = 0;
+    while (std::getline(input, line)) {
+        ++line_number;
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (internal::trim(line).empty() ||
+            internal::trim(line).front() == '#') {
+            continue;
+        }
+
+        Date holiday;
+        std::string date_error;
+        if (!parse_date(line, holiday, date_error)) {
+            message = "节假日文件第 " + std::to_string(line_number) +
+                      " 行无效：" + date_error;
+            return false;
+        }
+        if (std::find(loaded.begin(), loaded.end(), holiday) == loaded.end()) {
+            loaded.push_back(holiday);
+        }
+    }
+
+    custom_holidays_ = std::move(loaded);
+    holiday_config_loaded_ = true;
+    return true;
+}
+
 bool ParkTicketSystem::load_orders(std::string& message) {
     std::ifstream input(order_path_);
     if (!input) {
@@ -430,7 +508,8 @@ bool ParkTicketSystem::load_orders(std::string& message) {
                     order.visit_date,
                     SpecialRequest::None,
                     age_selection,
-                    policy_error
+                    policy_error,
+                    custom_holidays_
                 ) ||
                 age_selection.ticket != order.ticket_type) {
                 message = "订单文件第 " + std::to_string(line_number) +
@@ -439,15 +518,14 @@ bool ParkTicketSystem::load_orders(std::string& message) {
             }
         }
 
-        const DayType calculated_day = classify_day(order.visit_date);
+        const DayType calculated_day =
+            classify_day(order.visit_date, custom_holidays_);
         const double calculated_price =
             ticket_price(order.ticket_type, calculated_day);
-        if (calculated_day != order.day_type ||
-            std::abs(calculated_price - order.final_price) > 0.01) {
-            message = "订单文件第 " + std::to_string(line_number) +
-                      " 行日期类型或票价与规则不一致。";
-            return false;
-        }
+        // The holiday calendar is authoritative. Existing orders are adjusted
+        // when the configuration changes instead of becoming unloadable.
+        order.day_type = calculated_day;
+        order.final_price = calculated_price;
         if (loaded.find_if([&order](const Order& item) {
                 return item.id == order.id;
             }) != nullptr) {

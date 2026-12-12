@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace park {
 
@@ -55,13 +56,18 @@ struct Inventory {
     std::array<int, kTicketTypeCount> available{};
 };
 
+using HolidayCalendar = std::vector<Date>;
+
 bool operator==(const Date& left, const Date& right) noexcept;
 bool operator<(const Date& left, const Date& right) noexcept;
 
 bool parse_date(const std::string& text, Date& date, std::string& error);
 std::string format_date(const Date& date);
 int calculate_age(const Date& birth_date, const Date& visit_date);
-DayType classify_day(const Date& visit_date);
+DayType classify_day(
+    const Date& visit_date,
+    const HolidayCalendar& custom_holidays = {}
+);
 
 double ticket_price(TicketType ticket, DayType day);
 bool select_ticket(
@@ -69,7 +75,8 @@ bool select_ticket(
     const Date& visit_date,
     SpecialRequest special,
     TicketSelection& selection,
-    std::string& error
+    std::string& error,
+    const HolidayCalendar& custom_holidays = {}
 );
 
 std::string ticket_type_name(TicketType ticket);

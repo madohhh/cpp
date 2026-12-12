@@ -28,7 +28,7 @@ std::string executable_data_directory(const char* executable_path) {
     if (error) {
         executable = executable_path != nullptr ? executable_path : ".";
     }
-    return (executable.parent_path() / "data").string();
+    return (executable.parent_path() / "data").lexically_normal().string();
 }
 
 std::string read_line(const std::string& prompt) {
@@ -114,7 +114,13 @@ void print_stock_and_prices(const ParkTicketSystem& system) {
                   << park::ticket_price(ticket, park::DayType::SpecialPeak) << " | "
                   << inventory.available[index] << '\n';
     }
-    std::cout << "\n说明：5 月 1-5 日、10 月 1-7 日为特别高峰日；"
+    if (system.has_holiday_config()) {
+        std::cout << "\n已加载 " << system.holiday_count()
+                  << " 个自定义节假日：" << system.holiday_path() << '\n';
+    } else {
+        std::cout << "\n未找到节假日配置，使用内置节假日规则。\n";
+    }
+    std::cout << "说明：自定义节假日、5 月 1-5 日和 10 月 1-7 日为特别高峰日；"
               << "周末及 6-8 月为高峰日。\n";
 }
 
@@ -372,11 +378,18 @@ void admin_menu(ParkTicketSystem& system) {
 
 int run_check_mode(int argc, char* argv[]) {
     if (argc < 4) {
-        std::cerr << "用法：" << argv[0] << " --check <库存文件> <订单文件>\n";
+        std::cerr << "用法：" << argv[0]
+                  << " --check <库存文件> <订单文件> [节假日文件]\n";
         return 2;
     }
 
-    ParkTicketSystem system(argv[2], argv[3]);
+    const std::string data_directory =
+        executable_data_directory(argc > 0 ? argv[0] : nullptr);
+    ParkTicketSystem system(
+        argv[2],
+        argv[3],
+        argc >= 5 ? argv[4] : data_directory + "/holidays.txt"
+    );
     std::string message;
     if (!system.load_data(message)) {
         std::cerr << message << '\n';
@@ -393,7 +406,10 @@ int run(int argc, char* argv[]) {
         const std::string first_argument = argv[1];
         if (first_argument == "--help" || first_argument == "-h") {
             std::cout << "用法：" << argv[0] << "\n"
-                      << "      " << argv[0] << " --check <库存文件> <订单文件>\n";
+                      << "      " << argv[0]
+                      << " [库存文件] [订单文件] [节假日文件]\n"
+                      << "      " << argv[0]
+                      << " --check <库存文件> <订单文件> [节假日文件]\n";
             return 0;
         }
         if (first_argument == "--check") {
@@ -405,7 +421,8 @@ int run(int argc, char* argv[]) {
         executable_data_directory(argc > 0 ? argv[0] : nullptr);
     ParkTicketSystem system(
         argc >= 2 ? argv[1] : data_directory + "/stock.csv",
-        argc >= 3 ? argv[2] : data_directory + "/orders.csv"
+        argc >= 3 ? argv[2] : data_directory + "/orders.csv",
+        argc >= 4 ? argv[3] : data_directory + "/holidays.txt"
     );
     std::string message;
     if (!system.load_data(message)) {
