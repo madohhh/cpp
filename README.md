@@ -2,9 +2,8 @@
 
 > Amusement Park Ticketing System
 
-这是课程设计的第一次提交，对应 M1 基础版本。项目以 `p1.cpp` 的票种、票价、
-库存和订单功能为基础，重构为模块化 C++17 程序，并修正原始实现中影响可靠性和
-可移植性的关键问题。
+当前版本对应 M2。项目在 M1 票种、票价、库存和订单功能基础上，加入从
+`legacy2` 提取并完善的可配置节假日功能，继续使用模块化 C++17 实现。
 
 ## 当前功能
 
@@ -14,8 +13,10 @@
 - 管理员可查看、查询、新增、修改、删除和按票价排序订单。
 - 删除订单自动恢复库存，修改票种时同步调整库存。
 - 管理员可补充库存、按票种统计销量和销售总额。
+- 从 `data/holidays.txt` 加载自定义节假日，并优先判定为特别高峰日。
 - 库存与订单保存为 UTF-8 CSV 文件，退出时自动保存。
-- CTest 自动验证日期、票价、订单生命周期、库存回滚和文件往返。
+- 节假日配置变更后，加载旧订单会自动重算日期类型和票价。
+- CTest 自动验证内置/自定义节假日、票价、订单生命周期、库存回滚和文件往返。
 
 ## 相对 p1 的主要修正
 
@@ -31,15 +32,15 @@
 | 直接读写裸结构体二进制文件 | 改为跨平台、可读的 CSV |
 | `cin >>` 错误后菜单可能反复失败 | 菜单输入使用逐行解析和重试 |
 
-日期类型采用当前 M1 规则：5 月 1～5 日和 10 月 1～7 日为特别高峰日；周末及
-6～8 月为高峰日；其他日期为常规日。
+日期类型规则：自定义节假日、5 月 1～5 日和 10 月 1～7 日为特别高峰日；周末及
+6～8 月为高峰日；其他日期为常规日。自定义节假日文件不存在时自动回退到内置规则。
 
 ## 编译运行
 
 ```bash
 cmake -S . -B build
 cmake --build build --config Release
-./build/park_app data/stock.csv data/orders.csv
+./build/park_app data/stock.csv data/orders.csv data/holidays.txt
 ```
 
 Windows 多配置生成器：
@@ -47,7 +48,7 @@ Windows 多配置生成器：
 ```powershell
 cmake -S . -B build
 cmake --build build --config Release
-.\build\Release\park_app.exe .\data\stock.csv .\data\orders.csv
+.\build\Release\park_app.exe .\data\stock.csv .\data\orders.csv .\data\holidays.txt
 ```
 
 不传参数时，程序从可执行文件所在目录读取 `data/stock.csv` 和
@@ -77,7 +78,7 @@ ctest --test-dir build -C Release --output-on-failure
 数据检查：
 
 ```bash
-./build/park_app --check data/stock.csv data/orders.csv
+./build/park_app --check data/stock.csv data/orders.csv data/holidays.txt
 ```
 
 ## 数据文件
@@ -101,7 +102,18 @@ id,visitor_name,birth_date,visit_date,ticket_type,day_type,final_price
 100001,张晨,1996-01-01,2026-10-02,standard,special_peak,799.00
 ```
 
-详细字段、模块和规则见 [M1 设计说明](docs/M1_设计说明.md)。
+节假日文件 `data/holidays.txt` 每行填写一个 `YYYYMMDD` 或 `YYYY-MM-DD` 日期：
+
+```text
+# 每行一个日期
+20260101
+20260216
+20261001
+```
+
+空白行和 `#` 注释会被忽略，重复日期自动去重，非法日期会阻止加载并给出提示。
+
+详细字段、模块和规则见 [M2 设计说明](docs/M2_设计说明.md)。
 
 ## 仓库结构
 
@@ -109,10 +121,12 @@ id,visitor_name,birth_date,visit_date,ticket_type,day_type,final_price
 .
 ├── data/
 │   ├── orders.csv
+│   ├── holidays.txt
 │   └── stock.csv
 ├── docs/
 │   ├── AI使用说明.md
 │   ├── M1_设计说明.md
+│   ├── M2_设计说明.md
 │   ├── 分工与贡献表.md
 │   ├── 开发日志.md
 │   └── 测试用例.md
@@ -144,5 +158,4 @@ id,visitor_name,birth_date,visit_date,ticket_type,day_type,final_price
 
 ## 后续阶段
 
-- M2：增加节假日配置、订单恢复测试和更完整的边界数据处理。
-- M3：补充设计报告、更多真实测试记录、成员分工和最终可执行程序。
+- M3：补充设计报告、更多真实测试记录、完整成员分工和最终可执行程序。
