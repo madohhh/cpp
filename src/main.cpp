@@ -292,6 +292,21 @@ void add_stock(ParkTicketSystem& system) {
     std::cout << message << '\n';
 }
 
+void initialize_data(ParkTicketSystem& system) {
+    std::cout << "此操作将清空全部订单，并将所有票种库存恢复为默认值。\n";
+    if (!confirm("确认初始化数据")) {
+        std::cout << "已取消初始化。\n";
+        return;
+    }
+
+    std::string message;
+    if (system.initialize_default_data(message)) {
+        std::cout << "初始化成功：订单已清空，库存已补满。\n";
+    } else {
+        std::cout << "初始化失败：" << message << '\n';
+    }
+}
+
 void show_statistics(const ParkTicketSystem& system) {
     const auto stats = system.statistics();
     if (stats.order_count == 0) {
@@ -325,8 +340,9 @@ void admin_menu(ParkTicketSystem& system) {
                   << "7. 按票价排序\n"
                   << "8. 销售统计\n"
                   << "9. 立即保存\n"
+                  << "10. 初始化数据（清空订单并补满库存）\n"
                   << "0. 返回主菜单\n";
-        const int choice = read_int("请选择：", 0, 9);
+        const int choice = read_int("请选择：", 0, 10);
         if (choice == 0) {
             return;
         }
@@ -372,6 +388,9 @@ void admin_menu(ParkTicketSystem& system) {
                 std::cout << message << '\n';
                 break;
             }
+            case 10:
+                initialize_data(system);
+                break;
         }
     }
 }
