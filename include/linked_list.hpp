@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <utility>
 
-namespace park {
+namespace train {
 
 // A small hand-written singly linked list used as the system's primary
 // data container. It intentionally exposes traversal instead of STL iterators.
@@ -182,4 +182,4 @@ private:
     std::size_t size_ = 0;
 };
 
-}  // namespace park
+}  // namespace train

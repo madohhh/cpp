@@ -34,10 +34,10 @@ jobs:
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
-          name: park_app-${{ matrix.os }}
+          name: train_app-${{ matrix.os }}
           path: |
-            build/park_app
+            build/train_app
             build/data
-            build/Release/park_app.exe
+            build/Release/train_app.exe
             build/Release/data
           if-no-files-found: error

@@ -1,4 +1,4 @@
-# 每行一个日期，支持 YYYYMMDD 或 YYYY-MM-DD
+# 每行一个日期或闭区间，支持 YYYYMMDD / YYYY-MM-DD
 20260101
 20260216
 20260217

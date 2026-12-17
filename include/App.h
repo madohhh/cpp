@@ -3,13 +3,14 @@
 #include <string>
 
 #include "HolidayCalendar.h"
-#include "Inventory.h"
 #include "OrderManager.h"
+#include "SeatStock.h"
 
-// 应用入口：负责启动时加载数据、主菜单循环、退出时自动保存。
+namespace train {
+
 class App {
 public:
-    explicit App(std::string dataDir = "data");
+    explicit App(std::string dataDirectory = "data");
 
     int run();
 
@@ -17,12 +18,14 @@ private:
     bool prepareDataDirectory();
     void ensureHolidayTemplate();
     void loadAll();
-    void saveAll();
+    bool saveAll();
     std::string pathOf(const std::string& fileName) const;
 
-    std::string dataDir_;
-    Inventory inventory_;
+    std::string dataDirectory_;
+    SeatStock stock_;
     HolidayCalendar calendar_;
     OrderManager orders_;
     bool saveFailed_ = false;
 };
+
+}  // namespace train

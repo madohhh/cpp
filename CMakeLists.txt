@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(
-    AmusementParkTicketing
-    VERSION 0.2.0
-    DESCRIPTION "A linked-list based amusement park ticketing system"
+    TrainTicketing
+    VERSION 0.3.0
+    DESCRIPTION "A linked-list based train ticket self-service system"
     LANGUAGES CXX
 )
 
@@ -15,30 +15,45 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_library(park_core src/park.cpp src/park_system.cpp)
-target_include_directories(park_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_compile_features(park_core PUBLIC cxx_std_17)
+add_library(
+    train_core
+    src/AdminMenu.cpp
+    src/App.cpp
+    src/CsvStore.cpp
+    src/DateUtils.cpp
+    src/FareRules.cpp
+    src/HolidayCalendar.cpp
+    src/OrderManager.cpp
+    src/PassengerMenu.cpp
+    src/SeatStock.cpp
+    src/TextUtils.cpp
+    src/Ui.cpp
+)
+target_include_directories(
+    train_core
+    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+target_compile_features(train_core PUBLIC cxx_std_17)
 
-add_executable(park_app src/main.cpp src/console.cpp)
-target_link_libraries(park_app PRIVATE park_core)
+add_executable(train_app src/main.cpp)
+target_link_libraries(train_app PRIVATE train_core)
 
-# Keep the application's default CSV files next to its executable. This makes
-# the program independent of the working directory used by Visual Studio.
+# Copy runtime data next to the executable so Visual Studio and direct launches
+# use the same default data directory.
 add_custom_command(
-    TARGET park_app
+    TARGET train_app
     POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/data"
-        "$<TARGET_FILE_DIR:park_app>/data"
-    COMMENT "Copying sample data next to park_app"
+        "$<TARGET_FILE_DIR:train_app>/data"
+    COMMENT "Copying sample data next to train_app"
 )
 
 set_target_properties(
-    park_app
+    train_app
     PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-# Enable useful compiler warnings without treating them as errors.
 function(enable_project_warnings target)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /utf-8)
@@ -47,26 +62,32 @@ function(enable_project_warnings target)
     endif()
 endfunction()
 
-enable_project_warnings(park_core)
-enable_project_warnings(park_app)
+enable_project_warnings(train_core)
+enable_project_warnings(train_app)
 
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(park_core_tests tests/test_park_core.cpp)
-    target_link_libraries(park_core_tests PRIVATE park_core)
-    enable_project_warnings(park_core_tests)
+    add_executable(
+        train_core_tests
+        tests/TestCsv.cpp
+        tests/TestDate.cpp
+        tests/TestFare.cpp
+        tests/TestHoliday.cpp
+        tests/TestMain.cpp
+        tests/TestOrder.cpp
+    )
+    target_link_libraries(train_core_tests PRIVATE train_core)
+    enable_project_warnings(train_core_tests)
 
-    add_test(NAME park_core_tests COMMAND park_core_tests)
+    add_test(NAME train_core_tests COMMAND train_core_tests)
     add_test(
         NAME sample_data_check
-        COMMAND park_app
+        COMMAND train_app
             --check
-            "${CMAKE_CURRENT_SOURCE_DIR}/data/stock.csv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/data/orders.csv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/data/holidays.txt"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data"
     )
     set_tests_properties(
         sample_data_check
-        PROPERTIES PASS_REGULAR_EXPRESSION "校验成功：2 个订单"
+        PROPERTIES PASS_REGULAR_EXPRESSION "校验成功：2 条订单"
     )
 endif()

@@ -2,24 +2,31 @@
 
 #include <functional>
 
-class OrderManager;
-class SeatStock;
+#include "OrderManager.h"
+#include "SeatStock.h"
 
-// 管理员功能：查看订单、销售统计、补充余票、按金额排序查看。
+namespace train {
+
 class AdminMenu {
 public:
-    AdminMenu(OrderManager& orders, SeatStock& stock,
-              std::function<void()> onDataChanged = {});
+    AdminMenu(
+        OrderManager& orders,
+        SeatStock& stock,
+        std::function<void()> onDataChanged = {}
+    );
 
     void run();
 
 private:
-    void listAll() const;
-    void showStats() const;
-    void replenishStock();
-    void sortByAmount() const;
+    bool listAll() const;
+    bool searchOrders() const;
+    bool showStatistics() const;
+    bool replenishStock();
+    bool sortByAmount();
 
     OrderManager& orders_;
     SeatStock& stock_;
     std::function<void()> onDataChanged_;
 };
+
+}  // namespace train
