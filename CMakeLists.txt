@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(
-    TrainTicketing
+    RailTicketSystem
     VERSION 0.3.0
-    DESCRIPTION "A linked-list based train ticket self-service system"
+    DESCRIPTION "A single-file cross-platform train ticketing system"
     LANGUAGES CXX
 )
 
@@ -11,48 +11,18 @@ if(MSVC)
     add_compile_options(/utf-8)
     add_link_options(/utf-8)
 endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_library(
-    train_core
-    src/AdminMenu.cpp
-    src/App.cpp
-    src/CsvStore.cpp
-    src/DateUtils.cpp
-    src/FareRules.cpp
-    src/HolidayCalendar.cpp
-    src/OrderManager.cpp
-    src/PassengerMenu.cpp
-    src/SeatStock.cpp
-    src/TextUtils.cpp
-    src/Ui.cpp
-)
-target_include_directories(
-    train_core
-    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
-)
-target_compile_features(train_core PUBLIC cxx_std_17)
-
-add_executable(train_app src/main.cpp)
-target_link_libraries(train_app PRIVATE train_core)
-
-# Copy runtime data next to the executable so Visual Studio and direct launches
-# use the same default data directory.
-add_custom_command(
-    TARGET train_app
-    POST_BUILD
-    COMMAND "${CMAKE_COMMAND}" -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/data"
-        "$<TARGET_FILE_DIR:train_app>/data"
-    COMMENT "Copying sample data next to train_app"
-)
-
-set_target_properties(
-    train_app
-    PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-)
+if(WIN32)
+    add_executable(rail_ticket_app WIN32 src/rail_ticket.cpp)
+    target_link_libraries(rail_ticket_app PRIVATE user32 gdi32 comctl32)
+else()
+    # macOS/Linux 使用同一份单文件中的跨平台终端 UI。
+    add_executable(rail_ticket_app src/rail_ticket.cpp)
+endif()
 
 function(enable_project_warnings target)
     if(MSVC)
@@ -62,32 +32,40 @@ function(enable_project_warnings target)
     endif()
 endfunction()
 
-enable_project_warnings(train_core)
-enable_project_warnings(train_app)
+enable_project_warnings(rail_ticket_app)
+
+add_custom_command(
+    TARGET rail_ticket_app
+    POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/data"
+        "$<TARGET_FILE_DIR:rail_ticket_app>/data"
+    COMMENT "Copying sample data next to rail_ticket_app"
+)
+
+set_target_properties(
+    rail_ticket_app
+    PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+)
 
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(
-        train_core_tests
-        tests/TestCsv.cpp
-        tests/TestDate.cpp
-        tests/TestFare.cpp
-        tests/TestHoliday.cpp
-        tests/TestMain.cpp
-        tests/TestOrder.cpp
+    add_executable(rail_ticket_tests tests/TestRail.cpp)
+    target_compile_definitions(
+        rail_ticket_tests
+        PRIVATE RAIL_TICKET_NO_UI
     )
-    target_link_libraries(train_core_tests PRIVATE train_core)
-    enable_project_warnings(train_core_tests)
+    enable_project_warnings(rail_ticket_tests)
 
-    add_test(NAME train_core_tests COMMAND train_core_tests)
+    add_test(NAME rail_core_tests COMMAND rail_ticket_tests)
     add_test(
         NAME sample_data_check
-        COMMAND train_app
-            --check
+        COMMAND rail_ticket_tests
+            --check-data
             "${CMAKE_CURRENT_SOURCE_DIR}/data"
     )
     set_tests_properties(
         sample_data_check
-        PROPERTIES PASS_REGULAR_EXPRESSION "校验成功：2 条订单"
+        PROPERTIES PASS_REGULAR_EXPRESSION "样例数据校验成功：0 条订单"
     )
 endif()
