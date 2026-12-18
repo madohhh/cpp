@@ -1,3 +1,1 @@
-orderId,passengerName,birthDate,age,passengerType,seatClass,dayType,ticketType,quantity,seatsUsed,unitPriceCents,totalCents
-T00000001,张晨,19960101,30,成人票,二等座,平日,单程票,1,1,50000,50000
-T00000002,李雨桐,20120520,14,学生票,一等座,春运/法定节假日,往返票,1,2,136800,136800
+id,passenger_name,birth_date,travel_date,seat_class,passenger_type,ticket_type,quantity,seats_used,day_type,unit_price,total_price
