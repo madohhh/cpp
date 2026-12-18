@@ -34,10 +34,10 @@ jobs:
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
-          name: train_app-${{ matrix.os }}
+          name: rail_ticket_app-${{ matrix.os }}
           path: |
-            build/train_app
+            build/rail_ticket_app
             build/data
-            build/Release/train_app.exe
+            build/Release/rail_ticket_app.exe
             build/Release/data
           if-no-files-found: error
