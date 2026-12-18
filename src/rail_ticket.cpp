@@ -1735,6 +1735,13 @@ bool RailTicketSystem::recalculate_orders(
 
 #if defined(_WIN32)
 
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
+
 #include <windows.h>
 #include <commctrl.h>
 
