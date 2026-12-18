@@ -1,73 +1,93 @@
-# 火车票自助售票系统
+# 高铁票务系统（单文件跨平台版）
 
-> Train Ticket Self-Service System
+> High-Speed Rail Ticketing System
 
-当前版本对应 M2.5。项目由游乐园票务项目改造而来，保留原有
-`include/`、`src/`、`tests/`、`data/` 分层框架、自定义单链表和 CSV
-持久化方式，统一改为火车票查询、购票、订单、余票与统计功能。
+本项目参照 `ConsoleApplication1` 压缩包中的单文件工程结构，将原有 `src/` 多文件
+实现合并为一个 [src/rail_ticket.cpp](src/rail_ticket.cpp)：
 
-## 功能概览
+- Windows：使用 Win32 API 构建图形界面（GUI）；
+- macOS / Linux：使用同一份源码中的跨平台终端 UI，无额外第三方依赖；
+- 业务规则、订单管理、库存、高峰日配置和 CSV 持久化均在单文件中完成；
+- 数据文件统一为 `stock.csv`、`orders.csv`、`holidays.csv`。
 
-- 乘客按座位等级查询基础票价：二等座 500 元、一等座 800 元、商务座 1500 元。
-- 乘客输入出生日期后，系统按当前日期计算年龄：
-  - `< 14` 岁：儿童票，5 折；
-  - `14 ~ 25` 岁：学生票，7.5 折；
-  - `> 25` 岁：成人票，原价。
-- 乘客选择日期类型：
-  - `1` 平日：原价；
-  - `2` 春运/法定节假日：基础票价上浮 20%。
-- 乘客选择单程票或往返票：
-  - 单程票：按折后单程价购买；
-  - 往返票：单程折后价 `× 2 × 95%`。
-- 支持一次购买 1～9 张车票，输出车票种类、数量、单价和应付金额。
-- 程序循环运行，输入 `0` 保存并退出。
-- 支持按订单号或姓名查询订单、退票、管理员统计和补充余票。
-- 订单使用自写单链表保存，余票和订单使用 UTF-8 CSV 持久化。
-- `data/holidays.txt` 支持配置额外节假日，用于“按日期查询日期类型”辅助功能。
+## 功能
 
-## 计价规则
+### 旅客端
 
-所有金额在内部统一以“分”计算，避免 `0.75`、`0.95` 等浮点折扣产生误差。
+- 查询票价：查看不同日期类型、座位等级和乘客类型的单程票价；
+- 查看余票与自定义高峰日；
+- 购票：输入姓名、出生日期、出行日期、座位等级、票种、数量和优待票属性；
+- 购票前自动试算并确认，显示乘客类型、日期类型、单价、团体折扣和占用座位；
+- 按姓名模糊查询我的订单；
+- 按订单号退票并恢复余票。
 
-```text
-基础票价：二等座 500.00 / 一等座 800.00 / 商务座 1500.00
-日期倍率：平日 100% / 春运及法定节假日 120%
-乘客折扣：儿童 50% / 学生 75% / 成人 100%
-单程折后价 = 基础票价 × 日期倍率 × 乘客折扣
-单程票价 = 单程折后价
-往返票价 = 单程折后价 × 2 × 95%
-应付金额 = 单张票价 × 数量
-```
+### 管理端
 
-补充规则：
+- 查询票价、查看全部订单、按订单号或姓名查询订单；
+- 代客下单、修改订单、删除订单并恢复余票；
+- 补充余票、按总价升序排列订单；
+- 订单数、票数、销售额、平均票价和分类销量统计；
+- 添加/删除自定义高峰日，修改后自动重算已有订单票价。
 
-- 一次最多购买 9 张；
-- 往返票每张占用 2 个座位（去程和返程）；
-- `data/holidays.txt` 和内置的 5 月 1～5 日、10 月 1～7 日按节假日处理；
-- 日期类型在购票时由乘客明确选择，因此周末不自动上浮。
+## 计价规则（参照压缩包）
 
-## 编译运行
+### 基础票价与日期类型
+
+| 日期类型 | 判定 | 二等座 | 一等座 | 商务座 |
+| --- | --- | ---: | ---: | ---: |
+| 平日 | 其他日期 | 460.00 | 760.00 | 1420.00 |
+| 周末/暑运 | 周六、周日或 7～8 月 | 506.00 | 836.00 | 1562.00 |
+| 春运/法定节假日 | 自定义高峰日、5 月 1-5 日、10 月 1-7 日 | 575.00 | 950.00 | 1775.00 |
+
+### 乘客折扣
+
+| 乘客类型 | 条件 | 折扣 |
+| --- | --- | ---: |
+| 儿童票 | 出行当天未满 12 岁 | 5 折 |
+| 学生票 | 12～24 岁 | 8 折 |
+| 成人票 | 25～59 岁 | 原价 |
+| 老年票 | 60 岁及以上 | 7 折 |
+| 优待票 | 手动勾选（残疾军人、消防救援人员等） | 5 折 |
+
+### 其他规则
+
+- 往返票：单程折后价 `× 2 × 90%`，每张占用 2 个座位；
+- 团体折扣：单次购买 5 张及以上，订单总价再享 95 折；
+- 单次最多购买 9 张；
+- 自定义高峰日优先于内置日期规则；
+- 高峰日变更后自动重算现有订单的日期类型和价格。
+
+## 构建运行
+
+### macOS / Linux
 
 ```bash
 cmake -S . -B build
 cmake --build build --config Release
-./build/train_app
+./build/rail_ticket_app
 ```
 
-Windows 多配置生成器：
+macOS 无法直接使用 Win32 API，因此自动编译同一份源码中的终端 UI。终端 UI 覆盖
+旅客端、管理端全部操作，不需要额外安装 Qt、SDL 或 ncurses。
+
+也可以指定数据目录：
+
+```bash
+./build/rail_ticket_app ./data
+```
+
+### Windows
 
 ```powershell
 cmake -S . -B build
 cmake --build build --config Release
-.\build\Release\train_app.exe
+.\build\Release\rail_ticket_app.exe
 ```
 
-CMake 会把 `data/` 复制到可执行文件旁，因此直接运行程序不需要手动指定数据路径。
-也可以传入数据目录：
+Windows 下 CMake 自动生成 Win32 GUI 程序，并链接 `user32`、`gdi32`、`comctl32`。
 
-```bash
-./build/train_app ./data
-```
+CMake 构建完成后会把 `data/` 复制到可执行文件旁，Windows GUI 会把工作目录切换到
+可执行文件所在目录，因此直接双击运行即可读取同目录的数据文件。
 
 ## 自动测试
 
@@ -75,46 +95,54 @@ CMake 会把 `data/` 复制到可执行文件旁，因此直接运行程序不�
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-也可以单独运行核心测试或校验样例数据：
+也可以直接运行：
 
 ```bash
-./build/train_core_tests
-./build/train_app --check data
+./build/rail_ticket_tests
+./build/rail_ticket_tests --check-data data
 ```
 
-当前自动测试共 32 个用例，覆盖日期、节假日、票价、年龄边界、往返票、数量、
-订单号、库存联动、退票、统计、排序和 CSV 往返。
+当前测试包含 10 组核心测试：
+
+- 日期合法性、闰年、日期解析、年龄；
+- 日期类型（平日/周末暑运/节假日/自定义高峰日）；
+- 基础票价、乘客年龄边界、折扣、往返票、团体折扣；
+- 库存扣减、恢复、补充和上限；
+- 创建订单、修改订单、退票、库存回滚、持久化和订单号延续；
+- 余票不足拦截；
+- 高峰日新增/删除后的订单重算；
+- CSV 转义、UTF-8 BOM、坏行跳过和往返加载；
+- 统计与按总价排序；
+- 仓库样例数据校验。
 
 ## 数据文件
 
-`data/seat_stock.csv`（仓库样例余票已扣除示例订单占用的座位）：
+`data/stock.csv`：
 
 ```csv
-seatClass,stock
-二等座,299
-一等座,178
-商务座,60
+seat_class,available
+second,100
+first,100
+business,100
 ```
-
-程序未找到余票文件时使用默认余票：二等座 300、一等座 180、商务座 60。
 
 `data/orders.csv`：
 
 ```csv
-orderId,passengerName,birthDate,age,passengerType,seatClass,dayType,ticketType,quantity,seatsUsed,unitPriceCents,totalCents
-T00000001,张晨,19960101,30,成人票,二等座,平日,单程票,1,1,50000,50000
-T00000002,李雨桐,20120520,14,学生票,一等座,春运/法定节假日,往返票,1,2,136800,136800
+id,passenger_name,birth_date,travel_date,seat_class,passenger_type,ticket_type,quantity,seats_used,day_type,unit_price,total_price
 ```
 
-`data/holidays.txt` 每行可填写一个 `YYYYMMDD`、`YYYY-MM-DD` 或闭区间，例如：
+`data/holidays.csv`：
 
-```text
-# 自定义节假日
-20260101
-20260101-20260103
+```csv
+date
+2025-01-28
+2025-01-29
 ```
 
-空白行和 `#` 注释会被忽略；非法日期行会跳过并在加载信息中提示。
+保存时写入 UTF-8 BOM；加载时兼容 BOM、CRLF、空行、`#` 注释、带引号 CSV 字段和
+`YYYY-MM-DD` / `YYYYMMDD` 日期格式。订单、库存和高峰日均采用“内存事务 + 写盘
+失败回滚”的处理方式。
 
 ## 项目结构
 
@@ -123,9 +151,9 @@ T00000002,李雨桐,20120520,14,学生票,一等座,春运/法定节假日,往�
 ├── CMakeLists.txt
 ├── README.md
 ├── data/
+│   ├── stock.csv
 │   ├── orders.csv
-│   ├── seat_stock.csv
-│   ├── holidays.txt
+│   ├── holidays.csv
 │   └── README.txt
 ├── docs/
 │   ├── 功能说明.md
@@ -133,59 +161,12 @@ T00000002,李雨桐,20120520,14,学生票,一等座,春运/法定节假日,往�
 │   ├── 测试用例.md
 │   ├── 开发日志.md
 │   └── AI使用说明.md
-├── include/
-│   ├── AdminMenu.h
-│   ├── App.h
-│   ├── CsvStore.h
-│   ├── DateUtils.h
-│   ├── FareRules.h
-│   ├── HolidayCalendar.h
-│   ├── OrderManager.h
-│   ├── PassengerMenu.h
-│   ├── SeatStock.h
-│   ├── TextUtils.h
-│   ├── Ui.h
-│   └── linked_list.hpp
 ├── src/
-│   ├── AdminMenu.cpp
-│   ├── App.cpp
-│   ├── CsvStore.cpp
-│   ├── DateUtils.cpp
-│   ├── FareRules.cpp
-│   ├── HolidayCalendar.cpp
-│   ├── OrderManager.cpp
-│   ├── PassengerMenu.cpp
-│   ├── SeatStock.cpp
-│   ├── TextUtils.cpp
-│   ├── Ui.cpp
-│   └── main.cpp
+│   └── rail_ticket.cpp
 ├── tests/
-│   ├── TestFramework.h
-│   ├── TestUtil.h
-│   ├── TestDate.cpp
-│   ├── TestFare.cpp
-│   ├── TestHoliday.cpp
-│   ├── TestOrder.cpp
-│   ├── TestCsv.cpp
-│   └── TestMain.cpp
-└── Legacy/                  # 历史版本存档，不参与 CMake 构建
+│   └── TestRail.cpp
+└── Legacy/                  # 历史版本存档，不参与构建
 ```
 
-## M2.5 清理内容
-
-- 移除旧的游乐园 `park_*` 源码、测试、文档和数据文件；
-- 补齐新架构缺失的 `FareRules`、`OrderManager`、`SeatStock`、`CsvStore`、
-  `HolidayCalendar`、`DateUtils`、`Ui`、菜单和测试基础设施；
-- 修复 `Inventory/SeatStock`、`saveInventory/saveStock` 等命名不一致问题；
-- 按最新火车票规则替换旧票价，统一金额为整数分；
-- 将 CMake 工程、可执行目标、工作流和样例数据统一为 `train_*`；
-- 用 32 个自动测试替代原先分散且无法编译的测试文件。
-
-## 小组成员
-
-| 姓名 | 学号 |
-| --- | --- |
-| 周籽熹 | 26123642 |
-| 郑佳隽 | 26123652 |
-| 李子航 | 26123653 |
-| 肖正阳 | 26123614 |
+`src/rail_ticket.cpp` 在测试时可定义 `RAIL_TICKET_NO_UI`，从而只编译业务核心；
+`tests/TestRail.cpp` 直接包含该单文件并运行测试，无需额外的公共头文件。
