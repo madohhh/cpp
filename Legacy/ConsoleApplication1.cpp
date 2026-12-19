@@ -1,13 +1,5 @@
 ﻿// ============================================================
-//  高铁票务系统 · Win32 GUI + 贴图美术资源版
-//  - 旅客端 / 管理端 一键切换（无需账号密码）
-//  - 保留原 rail 业务逻辑与 CSV 数据格式
-//  - 首次运行自动在 assets/ 生成 BMP 贴图，可外部替换
-//
-//  Visual Studio 配置：
-//    C/C++ -> 语言 -> C++17，命令行 /utf-8
-//    链接器 -> 系统 -> 子系统：窗口 (/SUBSYSTEM:WINDOWS)
-//    （若仍提示 main 找不到，入口点填 wWinMainCRTStartup）
+//  高铁票务系统 · Win32 GUI + PNG贴图 + CSV列车时刻表 + 管理端密码
 // ============================================================
 
 #ifndef NOMINMAX
@@ -16,6 +8,8 @@
 
 #include <windows.h>
 #include <commctrl.h>
+#include <objidl.h>
+#include <gdiplus.h>
 
 #include <algorithm>
 #include <array>
@@ -42,9 +36,35 @@
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "msimg32.lib")
+#pragma comment(lib, "gdiplus.lib")
 
 // ============================================================
-//  【第 1 部分】业务逻辑：rail namespace
+//  按钮 ID 宏（必须在使用前定义）
+// ============================================================
+#define ID_BTN_USER_MODE   1001
+#define ID_BTN_ADMIN_MODE  1002
+#define ID_BTN_TIMETABLE   1003
+
+#define ID_BTN_QFARE       1101
+#define ID_BTN_QSTOCK      1102
+#define ID_BTN_BUY         1103
+#define ID_BTN_MYORDERS    1104
+#define ID_BTN_CANCEL      1105
+
+#define ID_BTN_ALLORDERS   1201
+#define ID_BTN_QORDER      1202
+#define ID_BTN_ADMINBUY    1203
+#define ID_BTN_UPDATE      1204
+#define ID_BTN_DELETE      1205
+#define ID_BTN_ADDSTOCK    1206
+#define ID_BTN_SORT        1207
+#define ID_BTN_STATS       1208
+#define ID_BTN_HOLIDAY     1209
+
+#define ID_LISTVIEW        1301
+
+// ============================================================
+//  业务逻辑 rail
 // ============================================================
 
 namespace rail {
@@ -378,7 +398,7 @@ namespace rail {
 }
 
 // ============================================================
-//  【第 2 部分】rail_system
+//  rail_system
 // ============================================================
 
 namespace rail {
@@ -849,30 +869,12 @@ namespace rail {
 }
 
 // ============================================================
-//  【第 3 部分】GUI 基础 + 贴图资源生成/加载
+//  GUI 层
 // ============================================================
-// ===== 按钮 ID 宏（提前定义） =====
-#define ID_BTN_USER_MODE   1001
-#define ID_BTN_ADMIN_MODE  1002
-#define ID_BTN_QFARE       1101
-#define ID_BTN_QSTOCK      1102
-#define ID_BTN_BUY         1103
-#define ID_BTN_MYORDERS    1104
-#define ID_BTN_CANCEL      1105
-#define ID_BTN_ALLORDERS   1201
-#define ID_BTN_QORDER      1202
-#define ID_BTN_ADMINBUY    1203
-#define ID_BTN_UPDATE      1204
-#define ID_BTN_DELETE      1205
-#define ID_BTN_ADDSTOCK    1206
-#define ID_BTN_SORT        1207
-#define ID_BTN_STATS       1208
-#define ID_BTN_HOLIDAY     1209
-#define ID_LISTVIEW        1301
+
 namespace ui {
 
-    struct AppState;
-    AppState* GetApp();
+    constexpr const wchar_t* kAdminPassword = L"admin123"; // 管理端密码，可修改
 
     std::wstring W(const std::string& s) {
         if (s.empty()) return L"";
@@ -918,7 +920,7 @@ namespace ui {
             MB_YESNO | MB_ICONQUESTION) == IDYES;
     }
 
-    // ---------- 位图资源 ----------
+    // ---------- 位图/图标资源 ----------
     struct SkinBitmaps {
         HBITMAP btnNormal = nullptr;
         HBITMAP btnHover = nullptr;
@@ -928,6 +930,7 @@ namespace ui {
         HBITMAP background = nullptr;
         HBITMAP icon = nullptr;
         HBITMAP watermark = nullptr;
+        HBITMAP logo = nullptr;
         int btnW = 64, btnH = 32;
         int bannerW = 900, bannerH = 64;
         int bgW = 64, bgH = 64;
@@ -935,6 +938,22 @@ namespace ui {
         HICON hIconBig = nullptr;
         HICON hIconSmall = nullptr;
     } skins;
+
+    struct AppState {
+        rail::RailTicketSystem* sys = nullptr;
+        HWND hwndMain = nullptr;
+        HWND hwndList = nullptr;
+        HWND hwndUserBtn = nullptr;
+        HWND hwndAdminBtn = nullptr;
+        HWND hwndTimetableBtn = nullptr;
+        HWND hoverBtn = nullptr;
+        int mode = 0;
+        std::vector<HWND> userBtns;
+        std::vector<HWND> adminBtns;
+        HFONT font = nullptr;
+        HFONT titleFont = nullptr;
+        std::wstring statusText;
+    } g;
 
     inline uint32_t ARGB(uint8_t a, uint8_t r, uint8_t g, uint8_t b) {
         return ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
@@ -973,9 +992,8 @@ namespace ui {
         bi.biSizeImage = imgSize;
         f.write((const char*)&bf, sizeof(bf));
         f.write((const char*)&bi, sizeof(bi));
-        for (int y = h - 1; y >= 0; --y) {
+        for (int y = h - 1; y >= 0; --y)
             f.write((const char*)&px[(size_t)y * w], w * 4);
-        }
         return (bool)f;
     }
 
@@ -1004,9 +1022,8 @@ namespace ui {
             hasAlpha = false;
             for (int y = 0; y < h && !hasAlpha; ++y) {
                 const uint8_t* row = &raw[(size_t)y * stride];
-                for (int x = 0; x < w; ++x) {
+                for (int x = 0; x < w; ++x)
                     if (row[x * 4 + 3] != 0) { hasAlpha = true; break; }
-                }
             }
         }
 
@@ -1041,8 +1058,71 @@ namespace ui {
                 dst[(size_t)y * w + x] = ARGB(a, r, g, b);
             }
         }
-        outHbm = hbm; outW = w; outH = h;
-        return true;
+        outHbm = hbm; outW = w; outH = h; return true;
+    }
+
+    // ---------- PNG 加载（GDI+）----------
+    HBITMAP CreateDibFromPng(const wchar_t* path, int reqW = 0, int reqH = 0) {
+        Gdiplus::Bitmap src(path);
+        if (src.GetLastStatus() != Gdiplus::Ok) return nullptr;
+        int w = reqW > 0 ? reqW : (int)src.GetWidth();
+        int h = reqH > 0 ? reqH : (int)src.GetHeight();
+        if (w <= 0 || h <= 0) return nullptr;
+
+        Gdiplus::Bitmap bmp(w, h, PixelFormat32bppPARGB);
+        Gdiplus::Graphics gr(&bmp);
+        gr.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        gr.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+        gr.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+        gr.Clear(Gdiplus::Color(0, 0, 0, 0));
+        gr.DrawImage(&src, 0, 0, w, h);
+
+        Gdiplus::Rect rc(0, 0, w, h);
+        Gdiplus::BitmapData data{};
+        if (bmp.LockBits(&rc, Gdiplus::ImageLockModeRead,
+            PixelFormat32bppPARGB, &data) != Gdiplus::Ok)
+            return nullptr;
+
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+
+        void* bits = nullptr;
+        HDC screen = GetDC(nullptr);
+        HBITMAP hbm = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        ReleaseDC(nullptr, screen);
+
+        if (hbm && bits) {
+            const BYTE* base = (const BYTE*)data.Scan0;
+            BYTE* dst = (BYTE*)bits;
+            int stride = data.Stride;
+            for (int y = 0; y < h; ++y) {
+                const BYTE* row = (stride >= 0)
+                    ? base + (ptrdiff_t)y * stride
+                    : base + (ptrdiff_t)(h - 1 - y) * (-stride);
+                memcpy(dst + (size_t)y * w * 4, row, (size_t)w * 4);
+            }
+        }
+        bmp.UnlockBits(&data);
+        return hbm;
+    }
+
+    HICON CreateIconFromPng(const wchar_t* path, int size) {
+        HBITMAP color = CreateDibFromPng(path, size, size);
+        if (!color) return nullptr;
+        HBITMAP mask = CreateBitmap(size, size, 1, 1, nullptr);
+        ICONINFO ii{};
+        ii.fIcon = TRUE;
+        ii.hbmColor = color;
+        ii.hbmMask = mask;
+        HICON icon = CreateIconIndirect(&ii);
+        DeleteObject(color);
+        DeleteObject(mask);
+        return icon;
     }
 
     std::vector<uint32_t> MakeButtonPixels(uint32_t topCol, uint32_t botCol, uint32_t borderCol) {
@@ -1098,19 +1178,15 @@ namespace ui {
             uint8_t nb = (uint8_t)(GetB(c) * inv + b * alpha);
             c = ARGB(255, nr, ng, nb);
             };
-
-        // 速度线
         for (int i = 0; i < 6; ++i) {
             int sy = 14 + i * 7;
-            int x1 = 560 + i * 15, x2 = 690 + i * 10;
-            for (int x = x1; x < x2; ++x) blend(x, sy, 180, 230, 255, 0.25f);
+            for (int x = 560 + i * 15; x < 690 + i * 10; ++x)
+                blend(x, sy, 180, 230, 255, 0.25f);
         }
-        // 轨道
         for (int x = 620; x < w - 10; ++x) {
             blend(x, 52, 200, 235, 255, 0.55f);
             blend(x, 57, 150, 210, 250, 0.35f);
         }
-        // 高铁车身
         for (int x = 660; x < 885; ++x) {
             float nose = 0.0f;
             if (x > 810) nose = (float)(x - 810) / 75.0f;
@@ -1118,33 +1194,27 @@ namespace ui {
             int bot = 48 - (int)(nose * 8.0f);
             for (int y = top; y <= bot; ++y) {
                 uint8_t shade = (uint8_t)(235 - (y - top) * 2);
-                blend(x, y, shade, shade + 8 > 255 ? 255 : shade + 8, 255, 0.96f);
+                blend(x, y, shade, (uint8_t)std::min(255, shade + 8), 255, 0.96f);
             }
-            // 蓝色腰线
             for (int y = 36; y <= 39; ++y)
                 if (y >= top && y <= bot) blend(x, y, 0, 120, 210, 0.85f);
-            // 前灯
-            if (x >= 858 && x <= 872) {
+            if (x >= 858 && x <= 872)
                 for (int y = 40; y <= 44; ++y)
                     if (y >= top && y <= bot) blend(x, y, 255, 245, 170, 0.95f);
-            }
-            // 挡风玻璃
-            if (x >= 812 && x <= 846) {
+            if (x >= 812 && x <= 846)
                 for (int y = 23; y <= 32; ++y)
                     if (y >= top && y <= bot) blend(x, y, 18, 40, 70, 0.92f);
-            }
         }
         return px;
     }
 
     std::vector<uint32_t> MakeBackgroundPixels(int w, int h) {
         std::vector<uint32_t> px((size_t)w * h, 0);
-        for (int y = 0; y < h; ++y) {
+        for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x) {
                 uint8_t c = (uint8_t)(240 - ((x + y) % 8 == 0 ? 4 : 0));
                 px[(size_t)y * w + x] = ARGB(255, c, (uint8_t)(c + 4), (uint8_t)(c + 10));
             }
-        }
         return px;
     }
 
@@ -1165,31 +1235,17 @@ namespace ui {
         auto put = [&](int x, int y, uint32_t col) {
             if (x >= 0 && y >= 0 && x < w && y < h) px[(size_t)y * w + x] = col;
             };
-        // 白色列车正面剪影
         for (int y = 18; y <= 46; ++y) {
             int half = (y < 34) ? 14 : (46 - y);
             if (half < 3) continue;
             for (int x = 32 - half; x <= 32 + half; ++x)
                 put(x, y, ARGB(255, 245, 250, 255));
         }
-        // 车窗
         for (int y = 22; y <= 29; ++y)
             for (int x = 24; x <= 40; ++x)
                 put(x, y, ARGB(255, 20, 45, 80));
-        // 灯
         put(23, 40, ARGB(255, 255, 230, 120));
         put(41, 40, ARGB(255, 255, 230, 120));
-        return px;
-    }
-
-    std::vector<uint32_t> MakeWatermarkPixels(int w, int h) {
-        std::vector<uint32_t> px((size_t)w * h, 0);
-        for (int y = 30; y < 90; ++y) {
-            for (int x = 30; x < 220; ++x) {
-                if (y > 40 && y < 82 && x > 50)
-                    px[(size_t)y * w + x] = ARGB(40, 40, 120, 190);
-            }
-        }
         return px;
     }
 
@@ -1199,12 +1255,10 @@ namespace ui {
 
         auto ensure = [](const std::string& path, int w, int h, const std::vector<uint32_t>& px) {
             std::error_code e;
-            if (!std::filesystem::exists(path, e)) {
+            if (!std::filesystem::exists(path, e))
                 SaveBmp32(path, w, h, px);
-            }
-         };
+            };
 
-        // 按钮 4 状态
         ensure("assets/btn_normal.bmp", 64, 32,
             MakeButtonPixels(ARGB(255, 255, 255, 255), ARGB(255, 232, 241, 250), ARGB(255, 168, 192, 218)));
         ensure("assets/btn_hover.bmp", 64, 32,
@@ -1213,18 +1267,27 @@ namespace ui {
             MakeButtonPixels(ARGB(255, 160, 210, 248), ARGB(255, 100, 181, 246), ARGB(255, 25, 118, 210)));
         ensure("assets/btn_active.bmp", 64, 32,
             MakeButtonPixels(ARGB(255, 33, 150, 243), ARGB(255, 13, 71, 161), ARGB(255, 10, 55, 130)));
-        // 横幅
         ensure("assets/banner.bmp", 900, 64, MakeBannerPixels(900, 64));
-        // 背景
         ensure("assets/background.bmp", 64, 64, MakeBackgroundPixels(64, 64));
-        // 图标
         ensure("assets/icon.bmp", 64, 64, MakeIconPixels(64, 64));
-        // 水印
-        ensure("assets/watermark.bmp", 256, 128, MakeWatermarkPixels(256, 128));
-    }
 
-    // 上面 lambda 用到的占位函数
-    std::error_code& ec_dummy() { static std::error_code e; return e; }
+        // 列车时刻表默认 CSV
+        std::string tt = "data/timetable.csv";
+        if (!std::filesystem::exists(tt, ec)) {
+            std::ofstream out(tt, std::ios::binary | std::ios::trunc);
+            if (out) {
+                out << "\xEF\xBB\xBF";
+                out << "车次,出发站,到达站,发车时间,到达时间,历时,二等座,一等座,商务座\n";
+                out << "G1,北京南,上海虹桥,09:00,13:28,4小时28分,553,933,1748\n";
+                out << "G3,北京南,上海虹桥,14:00,18:29,4小时29分,553,933,1748\n";
+                out << "G7,北京南,上海虹桥,10:00,14:35,4小时35分,553,933,1748\n";
+                out << "G101,北京南,南京南,06:36,10:40,4小时04分,443,748,1398\n";
+                out << "G1371,上海虹桥,广州南,07:22,14:25,7小时03分,793,1302,2496\n";
+                out << "D311,北京南,上海,21:16,09:10,11小时54分,309,494,0\n";
+                out << "C2001,天津,北京南,07:00,07:30,0小时30分,54,88,174\n";
+            }
+        }
+    }
 
     void LoadSkins() {
         LoadBmpFile("assets/btn_normal.bmp", skins.btnNormal, skins.btnW, skins.btnH);
@@ -1234,18 +1297,38 @@ namespace ui {
         LoadBmpFile("assets/banner.bmp", skins.banner, skins.bannerW, skins.bannerH);
         LoadBmpFile("assets/background.bmp", skins.background, skins.bgW, skins.bgH);
         LoadBmpFile("assets/icon.bmp", skins.icon, skins.iconW, skins.iconH);
-        LoadBmpFile("assets/watermark.bmp", skins.watermark, skins.iconW, skins.iconH);
 
-        if (skins.icon) {
+        // 外部 PNG 优先：任务栏 / 窗口左上角图标
+        int bigSize = GetSystemMetrics(SM_CXICON);
+        int smallSize = GetSystemMetrics(SM_CXSMICON);
+        if (bigSize <= 0) bigSize = 32;
+        if (smallSize <= 0) smallSize = 16;
+        HICON pngBig = CreateIconFromPng(L"assets/icon.png", bigSize);
+        HICON pngSmall = CreateIconFromPng(L"assets/icon.png", smallSize);
+        if (pngBig) {
+            if (skins.hIconBig) DestroyIcon(skins.hIconBig);
+            skins.hIconBig = pngBig;
+        }
+        if (pngSmall) {
+            if (skins.hIconSmall) DestroyIcon(skins.hIconSmall);
+            skins.hIconSmall = pngSmall;
+        }
+
+        // 回退：用生成的 BMP 图标
+        if (!skins.hIconBig && skins.icon) {
             HBITMAP mask = CreateBitmap(skins.iconW, skins.iconH, 1, 1, nullptr);
             ICONINFO ii{};
-            ii.fIcon = TRUE;
-            ii.hbmMask = mask;
-            ii.hbmColor = skins.icon;
+            ii.fIcon = TRUE; ii.hbmMask = mask; ii.hbmColor = skins.icon;
             skins.hIconBig = CreateIconIndirect(&ii);
-            skins.hIconSmall = (HICON)CopyImage(skins.hIconBig, IMAGE_ICON, 16, 16, 0);
             DeleteObject(mask);
         }
+        if (!skins.hIconSmall && skins.hIconBig)
+            skins.hIconSmall = (HICON)CopyImage(skins.hIconBig, IMAGE_ICON, smallSize, smallSize, 0);
+
+        // 界面左上角 Logo：优先 assets/logo.png，其次 assets/icon.png
+        HBITMAP logo = CreateDibFromPng(L"assets/logo.png", 48, 48);
+        if (!logo) logo = CreateDibFromPng(L"assets/icon.png", 48, 48);
+        skins.logo = logo;
     }
 
     void DrawBitmapAlpha(HDC hdc, int x, int y, int w, int h, HBITMAP hbm, BYTE alpha = 255) {
@@ -1262,8 +1345,7 @@ namespace ui {
 
     void DrawNineSlice(HDC hdc, const RECT& r, HBITMAP hbm, int sw, int sh) {
         if (!hbm) return;
-        int dw = r.right - r.left;
-        int dh = r.bottom - r.top;
+        int dw = r.right - r.left, dh = r.bottom - r.top;
         if (dw <= 0 || dh <= 0) return;
         if (dw < 20 || dh < 20 || sw < 20 || sh < 20) {
             DrawBitmapAlpha(hdc, r.left, r.top, dw, dh, hbm);
@@ -1277,50 +1359,21 @@ namespace ui {
         HDC mem = CreateCompatibleDC(hdc);
         HBITMAP old = (HBITMAP)SelectObject(mem, hbm);
         BLENDFUNCTION bf{ AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
-        for (int j = 0; j < 3; ++j) {
+        for (int j = 0; j < 3; ++j)
             for (int i = 0; i < 3; ++i) {
-                int w = dx[i + 1] - dx[i];
-                int h = dy[j + 1] - dy[j];
-                int sww = sx[i + 1] - sx[i];
-                int shh = sy[j + 1] - sy[j];
+                int w = dx[i + 1] - dx[i], h = dy[j + 1] - dy[j];
+                int sww = sx[i + 1] - sx[i], shh = sy[j + 1] - sy[j];
                 if (w > 0 && h > 0 && sww > 0 && shh > 0)
                     AlphaBlend(hdc, dx[i], dy[j], w, h, mem,
                         sx[i], sy[j], sww, shh, bf);
             }
-        }
         SelectObject(mem, old);
         DeleteDC(mem);
     }
 
-    // 前向声明
-    struct AppState {
-        rail::RailTicketSystem* sys = nullptr;
-        HWND hwndMain = nullptr;
-        HWND hwndList = nullptr;
-        HWND hwndUserBtn = nullptr;
-        HWND hwndAdminBtn = nullptr;
-        HWND hoverBtn = nullptr;
-        int mode = 0;
-        std::vector<HWND> userBtns;
-        std::vector<HWND> adminBtns;
-        HFONT font = nullptr;
-        HFONT titleFont = nullptr;
-        std::wstring statusText;
-    } g;
-
-    AppState* GetApp() { return &g; }
-
-    void SetHoverButton(HWND btn) {
-        if (g.hoverBtn == btn) return;
-        HWND old = g.hoverBtn;
-        g.hoverBtn = btn;
-        if (old) InvalidateRect(old, nullptr, TRUE);
-        if (btn) InvalidateRect(btn, nullptr, TRUE);
-    }
-
     void DrawOwnerButton(const DRAWITEMSTRUCT* dis) {
         if (!dis || dis->CtlType != ODT_BUTTON) return;
-        int id = dis->CtlID;
+        int id = (int)dis->CtlID;
         bool isMode = (id == ID_BTN_USER_MODE || id == ID_BTN_ADMIN_MODE);
         bool active = isMode && ((id == ID_BTN_USER_MODE && g.mode == 1) ||
             (id == ID_BTN_ADMIN_MODE && g.mode == 2));
@@ -1331,12 +1384,10 @@ namespace ui {
         HBITMAP bmp = active ? skins.btnActive
             : (pressed ? skins.btnDown
                 : (hover ? skins.btnHover : skins.btnNormal));
-        if (bmp) {
+        if (bmp)
             DrawNineSlice(dis->hDC, dis->rcItem, bmp, skins.btnW, skins.btnH);
-        }
-        else {
+        else
             FillRect(dis->hDC, &dis->rcItem, (HBRUSH)(COLOR_BTNFACE + 1));
-        }
 
         wchar_t buf[128]{};
         GetWindowTextW(dis->hwndItem, buf, 128);
@@ -1346,24 +1397,25 @@ namespace ui {
         if (disabled) col = RGB(150, 160, 170);
         SetTextColor(dis->hDC, col);
         RECT tr = dis->rcItem;
-        DrawTextW(dis->hDC, buf, -1, &tr,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(dis->hDC, buf, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         SelectObject(dis->hDC, oldF);
     }
 
-} // namespace ui
+    void SetHoverButton(HWND btn) {
+        if (g.hoverBtn == btn) return;
+        HWND old = g.hoverBtn;
+        g.hoverBtn = btn;
+        if (old) InvalidateRect(old, nullptr, TRUE);
+        if (btn) InvalidateRect(btn, nullptr, TRUE);
+    }
 
-// ============================================================
-//  【第 4 部分】模态对话框基类
-// ============================================================
-
-namespace ui {
-
+    // ---------- 模态对话框 ----------
     class ModalDialog {
     public:
         virtual ~ModalDialog() = default;
 
-        bool DoModal(HWND parent, const wchar_t* title, int width, int height) {
+        // clientW / clientH 表示客户区尺寸
+        bool DoModal(HWND parent, const wchar_t* title, int clientW, int clientH) {
             parent_ = parent;
             WNDCLASSW wc = {};
             wc.lpfnWndProc = StaticProc;
@@ -1374,22 +1426,27 @@ namespace ui {
             wc.hIcon = skins.hIconBig;
             RegisterClassW(&wc);
 
-            RECT rc; GetWindowRect(parent, &rc);
-            int x = (rc.left + rc.right - width) / 2;
-            int y = (rc.top + rc.bottom - height) / 2;
+            DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+            DWORD exStyle = WS_EX_DLGMODALFRAME;
+            RECT rc{ 0, 0, clientW, clientH };
+            AdjustWindowRectEx(&rc, style, FALSE, exStyle);
+            int winW = rc.right - rc.left;
+            int winH = rc.bottom - rc.top;
+            if (winH < clientH + 48) winH = clientH + 48;
 
-            hwnd_ = CreateWindowExW(
-                WS_EX_DLGMODALFRAME, L"RailModalDlgClass", title,
-                WS_POPUP | WS_CAPTION | WS_SYSMENU,
-                x, y, width, height,
-                parent, nullptr, GetModuleHandleW(nullptr), this);
+            RECT prc; GetWindowRect(parent, &prc);
+            int x = prc.left + ((prc.right - prc.left) - winW) / 2;
+            int y = prc.top + ((prc.bottom - prc.top) - winH) / 2;
+
+            hwnd_ = CreateWindowExW(exStyle, L"RailModalDlgClass", title, style,
+                x, y, winW, winH, parent, nullptr, GetModuleHandleW(nullptr), this);
             if (!hwnd_) return false;
 
+            if (skins.hIconBig) SendMessageW(hwnd_, WM_SETICON, ICON_BIG, (LPARAM)skins.hIconBig);
+            if (skins.hIconSmall) SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, (LPARAM)skins.hIconSmall);
+
             CreateControls();
-            EnumChildWindows(hwnd_, [](HWND child, LPARAM lp) -> BOOL {
-                SendMessageW(child, WM_SETFONT, (WPARAM)lp, TRUE);
-                return TRUE;
-                }, (LPARAM)g.font);
+            EnumChildWindows(hwnd_, SetFontProc, (LPARAM)g.font);
 
             EnableWindow(parent, FALSE);
             ShowWindow(hwnd_, SW_SHOW);
@@ -1422,33 +1479,28 @@ namespace ui {
         HWND ParentHandle() const { return parent_; }
 
         HWND MakeStatic(const wchar_t* text, int x, int y, int w, int h, int id = -1) {
-            return CreateWindowExW(0, L"STATIC", text,
-                WS_CHILD | WS_VISIBLE, x, y, w, h,
-                hwnd_, (HMENU)(INT_PTR)id, GetModuleHandleW(nullptr), nullptr);
+            return CreateWindowExW(0, L"STATIC", text, WS_CHILD | WS_VISIBLE,
+                x, y, w, h, hwnd_, (HMENU)(INT_PTR)id, GetModuleHandleW(nullptr), nullptr);
         }
         HWND MakeEdit(const wchar_t* text, int x, int y, int w, int h, int id) {
             return CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", text,
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-                x, y, w, h, hwnd_, (HMENU)(INT_PTR)id,
-                GetModuleHandleW(nullptr), nullptr);
+                x, y, w, h, hwnd_, (HMENU)(INT_PTR)id, GetModuleHandleW(nullptr), nullptr);
         }
         HWND MakeButton(const wchar_t* text, int x, int y, int w, int h, int id) {
             return CreateWindowExW(0, L"BUTTON", text,
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-                x, y, w, h, hwnd_, (HMENU)(INT_PTR)id,
-                GetModuleHandleW(nullptr), nullptr);
+                x, y, w, h, hwnd_, (HMENU)(INT_PTR)id, GetModuleHandleW(nullptr), nullptr);
         }
         HWND MakeCombo(int x, int y, int w, int h, int id) {
             return CreateWindowExW(WS_EX_CLIENTEDGE, L"COMBOBOX", L"",
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
-                x, y, w, h, hwnd_, (HMENU)(INT_PTR)id,
-                GetModuleHandleW(nullptr), nullptr);
+                x, y, w, h, hwnd_, (HMENU)(INT_PTR)id, GetModuleHandleW(nullptr), nullptr);
         }
         HWND MakeCheck(const wchar_t* text, int x, int y, int w, int h, int id) {
             return CreateWindowExW(0, L"BUTTON", text,
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
-                x, y, w, h, hwnd_, (HMENU)(INT_PTR)id,
-                GetModuleHandleW(nullptr), nullptr);
+                x, y, w, h, hwnd_, (HMENU)(INT_PTR)id, GetModuleHandleW(nullptr), nullptr);
         }
 
     private:
@@ -1456,6 +1508,11 @@ namespace ui {
         HWND parent_ = nullptr;
         bool done_ = false;
         bool ok_ = false;
+
+        static BOOL CALLBACK SetFontProc(HWND child, LPARAM lp) {
+            SendMessageW(child, WM_SETFONT, (WPARAM)lp, TRUE);
+            return TRUE;
+        }
 
         static LRESULT CALLBACK StaticProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (m == WM_NCCREATE) {
@@ -1480,23 +1537,6 @@ namespace ui {
                 SetBkMode(hdc, TRANSPARENT);
                 return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
             }
-            case WM_MOUSEMOVE: {
-                POINT pt{ (short)LOWORD(l), (short)HIWORD(l) };
-                HWND hit = ChildWindowFromPoint(h, pt);
-                if (hit && hit != h &&
-                    (GetWindowLongW(hit, GWL_STYLE) & BS_TYPEMASK) == BS_OWNERDRAW) {
-                    SetHoverButton(hit);
-                }
-                else {
-                    SetHoverButton(nullptr);
-                }
-                TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, h, 0 };
-                TrackMouseEvent(&tme);
-                break;
-            }
-            case WM_MOUSELEAVE:
-                SetHoverButton(nullptr);
-                break;
             }
             LRESULT r = d->OnExtra(m, w, l);
             if (r != 0) return r;
@@ -1504,26 +1544,24 @@ namespace ui {
         }
     };
 
-} // namespace ui
-
-// ============================================================
-//  【第 5 部分】通用输入对话框
-// ============================================================
-
-namespace ui {
-
+    // ---------- 输入对话框 ----------
     class InputDialog : public ModalDialog {
     public:
         std::wstring value;
-        void Setup(const wchar_t* label, const wchar_t* init) {
-            label_ = label; value = init ? init : L"";
+        bool isPassword = false;
+        void Setup(const wchar_t* label, const wchar_t* init, bool pwd = false) {
+            label_ = label;
+            value = init ? init : L"";
+            isPassword = pwd;
         }
     protected:
         void CreateControls() override {
-            MakeStatic(label_.c_str(), 15, 20, 320, 20, -1);
-            edit_ = MakeEdit(value.c_str(), 15, 45, 320, 24, 2001);
-            MakeButton(L"确定", 255, 85, 80, 28, IDOK);
-            MakeButton(L"取消", 165, 85, 80, 28, IDCANCEL);
+            MakeStatic(label_.c_str(), 16, 22, 340, 22, -1);
+            edit_ = MakeEdit(value.c_str(), 16, 52, 340, 26, 2001);
+            if (isPassword)
+                SendMessageW(edit_, EM_SETPASSWORDCHAR, (WPARAM)L'*', 0);
+            MakeButton(L"确定", 276, 100, 80, 30, IDOK);
+            MakeButton(L"取消", 186, 100, 80, 30, IDCANCEL);
             SetFocus(edit_);
         }
         void OnOK() override {
@@ -1532,48 +1570,27 @@ namespace ui {
             value = buf;
             EndDialog(true);
         }
+        void OnCancel() override { EndDialog(false); }
         std::wstring label_;
         HWND edit_ = nullptr;
     };
 
     bool AskString(HWND parent, const wchar_t* title, const wchar_t* label,
-        std::wstring& out) {
+        std::wstring& out, bool pwd = false) {
         InputDialog dlg;
-        dlg.Setup(label, out.c_str());
-        if (!dlg.DoModal(parent, title, 360, 135)) return false;
+        dlg.Setup(label, out.c_str(), pwd);
+        if (!dlg.DoModal(parent, title, 380, 145)) return false;
         out = dlg.value;
         return true;
     }
 
-} // namespace ui
+    bool AskPassword(HWND parent, const wchar_t* title, const wchar_t* label,
+        std::wstring& out) {
+        out.clear();
+        return AskString(parent, title, label, out, true);
+    }
 
-// ============================================================
-//  【第 6 部分】主窗口状态与业务动作
-// ============================================================
-
-#define ID_BTN_USER_MODE   1001
-#define ID_BTN_ADMIN_MODE  1002
-
-#define ID_BTN_QFARE       1101
-#define ID_BTN_QSTOCK      1102
-#define ID_BTN_BUY         1103
-#define ID_BTN_MYORDERS    1104
-#define ID_BTN_CANCEL      1105
-
-#define ID_BTN_ALLORDERS   1201
-#define ID_BTN_QORDER      1202
-#define ID_BTN_ADMINBUY    1203
-#define ID_BTN_UPDATE      1204
-#define ID_BTN_DELETE      1205
-#define ID_BTN_ADDSTOCK    1206
-#define ID_BTN_SORT        1207
-#define ID_BTN_STATS       1208
-#define ID_BTN_HOLIDAY     1209
-
-#define ID_LISTVIEW        1301
-
-namespace ui {
-
+    // ---------- 列表辅助 ----------
     void SetupListColumns(const std::vector<std::pair<std::wstring, int>>& cols) {
         ListView_DeleteAllItems(g.hwndList);
         while (ListView_DeleteColumn(g.hwndList, 0)) {}
@@ -1593,10 +1610,16 @@ namespace ui {
         it.iItem = ListView_GetItemCount(g.hwndList);
         it.pszText = const_cast<wchar_t*>(cols.empty() ? L"" : cols[0].c_str());
         ListView_InsertItem(g.hwndList, &it);
-        for (size_t i = 1; i < cols.size(); ++i) {
+        for (size_t i = 1; i < cols.size(); ++i)
             ListView_SetItemText(g.hwndList, it.iItem, (int)i,
                 const_cast<wchar_t*>(cols[i].c_str()));
-        }
+    }
+
+    void RefreshHeader() {
+        if (!g.hwndMain) return;
+        RECT rc{}; GetClientRect(g.hwndMain, &rc);
+        RECT top{ 0, 0, rc.right, 100 };
+        InvalidateRect(g.hwndMain, &top, TRUE);
     }
 
     void UpdateStatus() {
@@ -1612,18 +1635,13 @@ namespace ui {
         s << L"        订单 " << g.sys->orders().size()
             << L" 条   |   高峰日 " << g.sys->holiday_count() << L" 个";
         g.statusText = s.str();
-        RECT rc{}; GetClientRect(g.hwndMain, &rc);
-        RECT sr{ 0, 62, rc.right, 98 };
-        InvalidateRect(g.hwndMain, &sr, FALSE);
+        RefreshHeader();
     }
 
-    void ShowUserMode(bool on) {
-        for (HWND h : g.userBtns) ShowWindow(h, on ? SW_SHOW : SW_HIDE);
-    }
-    void ShowAdminMode(bool on) {
-        for (HWND h : g.adminBtns) ShowWindow(h, on ? SW_SHOW : SW_HIDE);
-    }
+    void ShowUserMode(bool on) { for (HWND h : g.userBtns) ShowWindow(h, on ? SW_SHOW : SW_HIDE); }
+    void ShowAdminMode(bool on) { for (HWND h : g.adminBtns) ShowWindow(h, on ? SW_SHOW : SW_HIDE); }
 
+    // ---------- 业务动作 ----------
     void DoQueryFare() {
         SetupListColumns({
             { L"日期类型", 150 },
@@ -1644,9 +1662,7 @@ namespace ui {
     }
 
     void DoQueryStock() {
-        SetupListColumns({
-            { L"座位等级 / 项目", 180 },{ L"数量 / 说明", 200 }
-            });
+        SetupListColumns({ { L"座位等级 / 项目", 180 },{ L"数量 / 说明", 260 } });
         const auto& inv = g.sys->inventory();
         for (int i = 0; i < rail::kSeatClassCount; ++i) {
             AddRow({ W(rail::seat_class_name((rail::SeatClass)i)) + L" 余票",
@@ -1663,10 +1679,58 @@ namespace ui {
         }
     }
 
+    void DoShowTimetable() {
+        std::string path = "data/timetable.csv";
+        std::error_code ec;
+        std::filesystem::create_directories("data", ec);
+        if (!std::filesystem::exists(path, ec)) {
+            GenerateDefaultAssets();
+        }
+        std::ifstream in(path, std::ios::binary);
+        if (!in) { ShowError(g.hwndMain, "无法打开 " + path); return; }
+
+        std::vector<std::vector<std::string>> rows;
+        size_t maxCols = 0;
+        std::string line; size_t ln = 0;
+        while (std::getline(in, line)) {
+            ++ln;
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (ln == 1 && line.size() >= 3 &&
+                (unsigned char)line[0] == 0xEF &&
+                (unsigned char)line[1] == 0xBB &&
+                (unsigned char)line[2] == 0xBF)
+                line = line.substr(3);
+            std::string t = internal::trim(line);
+            if (t.empty() || t.front() == '#') continue;
+            auto fs = internal::split_csv(line);
+            for (auto& f : fs) f = internal::trim(f);
+            maxCols = std::max(maxCols, fs.size());
+            rows.push_back(std::move(fs));
+        }
+        if (rows.empty()) { ShowInfo(g.hwndMain, "data/timetable.csv 内容为空。"); return; }
+
+        std::vector<std::pair<std::wstring, int>> cols;
+        for (size_t i = 0; i < maxCols; ++i) {
+            std::wstring title = (i < rows[0].size() && !rows[0][i].empty())
+                ? W(rows[0][i]) : (L"列" + std::to_wstring(i + 1));
+            int width = (i == 0) ? 90 : 110;
+            cols.emplace_back(title, width);
+        }
+        SetupListColumns(cols);
+        for (size_t r = 1; r < rows.size(); ++r) {
+            std::vector<std::wstring> row(maxCols);
+            for (size_t c = 0; c < maxCols; ++c)
+                row[c] = (c < rows[r].size()) ? W(rows[r][c]) : L"";
+            AddRow(row);
+        }
+        g.statusText = L"列车时刻表：" + W(path) + L"（共 " +
+            std::to_wstring(rows.size() > 0 ? rows.size() - 1 : 0) + L" 趟列车）";
+        RefreshHeader();
+    }
+
     void DoMyOrders() {
         std::wstring kw;
-        if (!AskString(g.hwndMain, L"查询我的订单", L"乘客姓名（支持部分匹配）：", kw))
-            return;
+        if (!AskString(g.hwndMain, L"查询我的订单", L"乘客姓名（支持部分匹配）：", kw)) return;
         if (kw.empty()) return;
         auto found = g.sys->find_by_passenger_name(U8(kw));
         SetupListColumns({
@@ -1688,25 +1752,20 @@ namespace ui {
                 });
             total += o.total_price; tickets += o.quantity;
         }
-        std::wostringstream s;
-        s << L"共 " << found.size() << L" 条订单、" << tickets
-            << L" 张票，合计 " << W(Money(total)) << L" 元。";
-        g.statusText = s.str();
-        InvalidateRect(g.hwndMain, nullptr, FALSE);
+        g.statusText = L"共 " + std::to_wstring(found.size()) + L" 条订单、" +
+            std::to_wstring(tickets) + L" 张票，合计 " + W(Money(total)) + L" 元。";
+        RefreshHeader();
     }
 
     void DoCancelOrder() {
         std::wstring idStr;
         if (!AskString(g.hwndMain, L"退票", L"订单号：", idStr)) return;
         int id = 0;
-        if (!internal::parseInt(U8(idStr), id)) {
-            ShowError(g.hwndMain, "订单号无效。"); return;
-        }
+        if (!internal::parseInt(U8(idStr), id)) { ShowError(g.hwndMain, "订单号无效。"); return; }
         const auto* o = g.sys->find_by_id(id);
         if (!o) { ShowError(g.hwndMain, "未找到订单。"); return; }
         std::ostringstream msg;
-        msg << "确认退票？\n订单号：" << o->id
-            << "\n乘客：" << o->passenger_name
+        msg << "确认退票？\n订单号：" << o->id << "\n乘客：" << o->passenger_name
             << "\n合计：" << std::fixed << std::setprecision(2) << o->total_price << " 元";
         if (!Confirm(g.hwndMain, msg.str())) return;
         std::string m;
@@ -1737,13 +1796,12 @@ namespace ui {
         }
         g.statusText = L"共 " + std::to_wstring(g.sys->orders().size()) +
             L" 条订单，合计 " + W(Money(total)) + L" 元";
-        InvalidateRect(g.hwndMain, nullptr, FALSE);
+        RefreshHeader();
     }
 
     void DoQueryOrder() {
         std::wstring kw;
-        if (!AskString(g.hwndMain, L"查询订单", L"订单号或乘客姓名：", kw))
-            return;
+        if (!AskString(g.hwndMain, L"查询订单", L"订单号或乘客姓名：", kw)) return;
         if (kw.empty()) return;
         int id = 0;
         if (internal::parseInt(U8(kw), id)) {
@@ -1794,9 +1852,7 @@ namespace ui {
         std::wstring idStr;
         if (!AskString(g.hwndMain, L"删除订单", L"订单号：", idStr)) return;
         int id = 0;
-        if (!internal::parseInt(U8(idStr), id)) {
-            ShowError(g.hwndMain, "订单号无效。"); return;
-        }
+        if (!internal::parseInt(U8(idStr), id)) { ShowError(g.hwndMain, "订单号无效。"); return; }
         const auto* o = g.sys->find_by_id(id);
         if (!o) { ShowError(g.hwndMain, "未找到订单。"); return; }
         if (!Confirm(g.hwndMain, "确认删除该订单并恢复余票？")) return;
@@ -1809,18 +1865,13 @@ namespace ui {
     void DoAddStock() {
         std::wstring seatStr;
         if (!AskString(g.hwndMain, L"补充余票",
-            L"座位等级（second/first/business 或 二等座/一等座/商务座）：",
-            seatStr)) return;
+            L"座位等级（second/first/business 或 二等座/一等座/商务座）：", seatStr)) return;
         rail::SeatClass sc;
-        if (!rail::parse_seat_class(U8(seatStr), sc)) {
-            ShowError(g.hwndMain, "座位等级无效。"); return;
-        }
+        if (!rail::parse_seat_class(U8(seatStr), sc)) { ShowError(g.hwndMain, "座位等级无效。"); return; }
         std::wstring qtyStr;
         if (!AskString(g.hwndMain, L"补充余票", L"补充数量：", qtyStr)) return;
         int qty = 0;
-        if (!internal::parseInt(U8(qtyStr), qty)) {
-            ShowError(g.hwndMain, "数量无效。"); return;
-        }
+        if (!internal::parseInt(U8(qtyStr), qty)) { ShowError(g.hwndMain, "数量无效。"); return; }
         std::string m;
         g.sys->add_stock(sc, qty, m);
         ShowInfo(g.hwndMain, m);
@@ -1836,112 +1887,99 @@ namespace ui {
 
     void DoStatistics() {
         auto st = g.sys->statistics();
-        SetupListColumns({
-            { L"项目", 220 },{ L"数值", 220 }
-            });
+        SetupListColumns({ { L"项目", 220 },{ L"数值", 220 } });
         AddRow({ L"订单数", std::to_wstring(st.order_count) });
         AddRow({ L"票数", std::to_wstring(st.ticket_count) });
         AddRow({ L"总销售额", W(Money(st.total_revenue)) + L" 元" });
         AddRow({ L"平均票价", W(Money(st.average_price)) + L" 元" });
         AddRow({ L"", L"" });
         AddRow({ L"--- 按座位等级 ---", L"" });
-        for (int i = 0; i < rail::kSeatClassCount; ++i) {
+        for (int i = 0; i < rail::kSeatClassCount; ++i)
             AddRow({ W(rail::seat_class_name((rail::SeatClass)i)),
                      std::to_wstring(st.seat_counts[(size_t)i]) + L" 张" });
-        }
         AddRow({ L"", L"" });
         AddRow({ L"--- 按乘客类型 ---", L"" });
-        for (int i = 0; i < rail::kPassengerTypeCount; ++i) {
+        for (int i = 0; i < rail::kPassengerTypeCount; ++i)
             AddRow({ W(rail::passenger_type_name((rail::PassengerType)i)),
                      std::to_wstring(st.passenger_counts[(size_t)i]) + L" 张" });
-        }
     }
 
-    // ---------- 购票 / 修改订单 ----------
+    // ---------- 购票/修改订单对话框 ----------
     class TicketDialog : public ModalDialog {
     public:
         rail::TicketOrder* existing = nullptr;
         int created_id = 0;
         std::string ok_msg_;
-
     protected:
         void CreateControls() override {
             bool edit = existing != nullptr;
-            int y = 10;
-            MakeStatic(edit ? L"修改订单" : L"购票", 15, y, 350, 20, -1);
-            y += 30;
+            int y = 12;
+            MakeStatic(edit ? L"修改订单" : L"购票", 16, y, 350, 20, -1);
+            y += 28;
 
-            MakeStatic(L"姓名：", 15, y, 90, 20, -1);
+            MakeStatic(L"姓名：", 16, y, 90, 20, -1);
             name_ = MakeEdit(existing ? W(existing->passenger_name).c_str() : L"",
-                110, y - 4, 280, 24, 2101);
+                112, y - 4, 300, 24, 2101);
             y += 32;
 
-            MakeStatic(L"出生日期（YYYYMMDD）：", 15, y, 160, 20, -1);
+            MakeStatic(L"出生日期（YYYYMMDD）：", 16, y, 160, 20, -1);
             birth_ = MakeEdit(existing ? W(rail::format_date(existing->birth_date)).c_str() : L"19900101",
-                180, y - 4, 210, 24, 2102);
+                182, y - 4, 230, 24, 2102);
             y += 32;
 
-            MakeStatic(L"出行日期（YYYYMMDD）：", 15, y, 160, 20, -1);
+            MakeStatic(L"出行日期（YYYYMMDD）：", 16, y, 160, 20, -1);
             travel_ = MakeEdit(existing ? W(rail::format_date(existing->travel_date)).c_str() : L"",
-                180, y - 4, 210, 24, 2103);
+                182, y - 4, 230, 24, 2103);
             y += 32;
 
-            MakeStatic(L"座位等级：", 15, y, 90, 20, -1);
-            seat_ = MakeCombo(110, y - 4, 280, 200, 2104);
+            MakeStatic(L"座位等级：", 16, y, 90, 20, -1);
+            seat_ = MakeCombo(112, y - 4, 300, 200, 2104);
             for (int i = 0; i < rail::kSeatClassCount; ++i)
                 SendMessageW(seat_, CB_ADDSTRING, 0,
                     (LPARAM)W(rail::seat_class_name((rail::SeatClass)i)).c_str());
             SendMessageW(seat_, CB_SETCURSEL, existing ? (int)existing->seat : 0, 0);
             y += 32;
 
-            MakeStatic(L"票的类型：", 15, y, 90, 20, -1);
-            ticket_ = MakeCombo(110, y - 4, 280, 200, 2105);
+            MakeStatic(L"票的类型：", 16, y, 90, 20, -1);
+            ticket_ = MakeCombo(112, y - 4, 300, 200, 2105);
             for (int i = 0; i < rail::kTicketTypeCount; ++i)
                 SendMessageW(ticket_, CB_ADDSTRING, 0,
                     (LPARAM)W(rail::ticket_type_name((rail::TicketType)i)).c_str());
             SendMessageW(ticket_, CB_SETCURSEL, existing ? (int)existing->ticket : 0, 0);
             y += 32;
 
-            MakeStatic(L"数量（1-9）：", 15, y, 100, 20, -1);
+            MakeStatic(L"数量（1-9）：", 16, y, 100, 20, -1);
             qty_ = MakeEdit(existing ? std::to_wstring(existing->quantity).c_str() : L"1",
-                120, y - 4, 80, 24, 2106);
+                122, y - 4, 80, 24, 2106);
             y += 32;
 
-            pref_ = MakeCheck(L"优待票（残疾军人/消防救援人员等）",
-                15, y, 350, 24, 2107);
+            pref_ = MakeCheck(L"优待票（残疾军人/消防救援人员等）", 16, y, 380, 24, 2107);
             if (existing && existing->passenger == rail::PassengerType::Preferential)
                 SendMessageW(pref_, BM_SETCHECK, BST_CHECKED, 0);
-            y += 32;
+            y += 36;
 
-            MakeButton(L"确定", 210, y + 10, 80, 28, IDOK);
-            MakeButton(L"取消", 110, y + 10, 80, 28, IDCANCEL);
+            MakeButton(L"确定", 240, y + 8, 84, 32, IDOK);
+            MakeButton(L"取消", 150, y + 8, 84, 32, IDCANCEL);
             SetFocus(name_);
         }
-
         void OnOK() override {
             std::string name = GetText(name_);
             std::string birthStr = GetText(birth_);
             std::string travelStr = GetText(travel_);
-            rail::Date b, v;
-            std::string err;
+            rail::Date b, v; std::string err;
             if (!rail::parse_date(birthStr, b, err)) { ShowError(Handle(), err); return; }
             if (!rail::parse_date(travelStr, v, err)) { ShowError(Handle(), err); return; }
             int seatIdx = (int)SendMessageW(seat_, CB_GETCURSEL, 0, 0);
             int ticketIdx = (int)SendMessageW(ticket_, CB_GETCURSEL, 0, 0);
-            if (seatIdx < 0 || ticketIdx < 0) {
-                ShowError(Handle(), "请选择座位等级和票种。"); return;
-            }
+            if (seatIdx < 0 || ticketIdx < 0) { ShowError(Handle(), "请选择座位等级和票种。"); return; }
             rail::SeatClass sc = (rail::SeatClass)seatIdx;
             rail::TicketType tk = (rail::TicketType)ticketIdx;
             int qty = 0;
             if (!internal::parseInt(GetText(qty_), qty) || qty < 1 || qty > rail::kMaxQuantity) {
                 ShowError(Handle(), "数量必须是 1~9。"); return;
             }
-            rail::SpecialRequest sp =
-                SendMessageW(pref_, BM_GETCHECK, 0, 0) == BST_CHECKED
-                ? rail::SpecialRequest::Preferential
-                : rail::SpecialRequest::None;
-
+            rail::SpecialRequest sp = SendMessageW(pref_, BM_GETCHECK, 0, 0) == BST_CHECKED
+                ? rail::SpecialRequest::Preferential : rail::SpecialRequest::None;
             std::string m;
             if (existing) {
                 if (!g.sys->update_order(existing->id, name, b, v, sc, tk, sp, qty, m)) {
@@ -1956,9 +1994,7 @@ namespace ui {
             ok_msg_ = m;
             EndDialog(true);
         }
-
         void OnCancel() override { EndDialog(false); }
-
     private:
         HWND name_ = nullptr, birth_ = nullptr, travel_ = nullptr;
         HWND seat_ = nullptr, ticket_ = nullptr, qty_ = nullptr, pref_ = nullptr;
@@ -1966,7 +2002,7 @@ namespace ui {
 
     void DoBuyTicket(bool adminMode) {
         TicketDialog dlg;
-        if (dlg.DoModal(g.hwndMain, adminMode ? L"管理端-代客下单" : L"购票", 450, 370)) {
+        if (dlg.DoModal(g.hwndMain, adminMode ? L"管理端-代客下单" : L"购票", 470, 410)) {
             ShowInfo(g.hwndMain, dlg.ok_msg_);
             UpdateStatus();
             DoAllOrders();
@@ -1977,15 +2013,12 @@ namespace ui {
         std::wstring idStr;
         if (!AskString(g.hwndMain, L"修改订单", L"订单号：", idStr)) return;
         int id = 0;
-        if (!internal::parseInt(U8(idStr), id)) {
-            ShowError(g.hwndMain, "订单号无效。"); return;
-        }
+        if (!internal::parseInt(U8(idStr), id)) { ShowError(g.hwndMain, "订单号无效。"); return; }
         const auto* o = g.sys->find_by_id(id);
         if (!o) { ShowError(g.hwndMain, "未找到订单。"); return; }
-
         TicketDialog dlg;
         dlg.existing = const_cast<rail::TicketOrder*>(o);
-        if (dlg.DoModal(g.hwndMain, L"修改订单", 450, 370)) {
+        if (dlg.DoModal(g.hwndMain, L"修改订单", 470, 410)) {
             ShowInfo(g.hwndMain, dlg.ok_msg_);
             UpdateStatus();
             DoAllOrders();
@@ -1996,27 +2029,26 @@ namespace ui {
     class HolidayDialog : public ModalDialog {
     protected:
         void CreateControls() override {
-            MakeStatic(L"高峰日列表（按节假日价计费）：", 15, 10, 300, 20, -1);
+            MakeStatic(L"高峰日列表（按节假日价计费）：", 16, 12, 300, 20, -1);
             list_ = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
                 WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL,
-                15, 35, 380, 240, Handle(), (HMENU)(INT_PTR)2201,
+                16, 36, 420, 250, Handle(), (HMENU)(INT_PTR)2201,
                 GetModuleHandleW(nullptr), nullptr);
             ListView_SetExtendedListViewStyle(list_, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
             ListView_SetBkColor(list_, RGB(252, 254, 255));
             ListView_SetTextBkColor(list_, RGB(242, 249, 255));
             LVCOLUMNW c = {};
             c.mask = LVCF_TEXT | LVCF_WIDTH;
-            c.cx = 340; c.pszText = const_cast<wchar_t*>(L"日期");
+            c.cx = 380; c.pszText = const_cast<wchar_t*>(L"日期");
             ListView_InsertColumn(list_, 0, &c);
 
-            MakeStatic(L"日期（YYYYMMDD 或 YYYY-MM-DD）：", 15, 290, 220, 20, -1);
-            edit_ = MakeEdit(L"", 240, 286, 155, 24, 2202);
-            MakeButton(L"添加", 15, 324, 90, 30, 2203);
-            MakeButton(L"删除选中", 115, 324, 110, 30, 2204);
-            MakeButton(L"关闭", 310, 324, 85, 30, IDCANCEL);
+            MakeStatic(L"日期（YYYYMMDD 或 YYYY-MM-DD）：", 16, 302, 220, 20, -1);
+            edit_ = MakeEdit(L"", 242, 296, 194, 26, 2202);
+            MakeButton(L"添加", 16, 340, 90, 32, 2203);
+            MakeButton(L"删除选中", 116, 340, 110, 32, 2204);
+            MakeButton(L"关闭", 346, 340, 90, 32, IDCANCEL);
             Refresh();
         }
-
         void Refresh() {
             ListView_DeleteAllItems(list_);
             for (auto& d : g.sys->holidays()) {
@@ -2028,19 +2060,15 @@ namespace ui {
                 ListView_InsertItem(list_, &it);
             }
         }
-
         LRESULT OnExtra(UINT m, WPARAM w, LPARAM) override {
             if (m == WM_COMMAND) {
                 int id = LOWORD(w);
                 if (id == 2203) {
                     rail::Date d; std::string err;
-                    if (!rail::parse_date(GetText(edit_), d, err)) {
-                        ShowError(Handle(), err); return 0;
-                    }
+                    if (!rail::parse_date(GetText(edit_), d, err)) { ShowError(Handle(), err); return 0; }
                     std::string msg;
                     g.sys->add_holiday(d, msg);
-                    Refresh(); UpdateStatus();
-                    return 0;
+                    Refresh(); UpdateStatus(); return 0;
                 }
                 if (id == 2204) {
                     int sel = ListView_GetNextItem(list_, -1, LVNI_SELECTED);
@@ -2048,67 +2076,57 @@ namespace ui {
                     wchar_t buf[64]{};
                     ListView_GetItemText(list_, sel, 0, buf, 64);
                     rail::Date d; std::string err;
-                    if (!rail::parse_date(U8(buf), d, err)) {
-                        ShowError(Handle(), err); return 0;
-                    }
+                    if (!rail::parse_date(U8(buf), d, err)) { ShowError(Handle(), err); return 0; }
                     std::string msg;
                     g.sys->remove_holiday(d, msg);
-                    Refresh(); UpdateStatus();
-                    return 0;
+                    Refresh(); UpdateStatus(); return 0;
                 }
             }
             return 0;
         }
-
     private:
         HWND list_ = nullptr, edit_ = nullptr;
     };
 
     void DoHolidayManage() {
         HolidayDialog dlg;
-        dlg.DoModal(g.hwndMain, L"高峰日管理", 430, 390);
+        dlg.DoModal(g.hwndMain, L"高峰日管理", 460, 430);
     }
 
     void SwitchMode(int mode) {
         g.mode = mode;
         ShowUserMode(mode == 1);
         ShowAdminMode(mode == 2);
-        InvalidateRect(g.hwndUserBtn, nullptr, TRUE);
-        InvalidateRect(g.hwndAdminBtn, nullptr, TRUE);
+        if (g.hwndUserBtn) InvalidateRect(g.hwndUserBtn, nullptr, TRUE);
+        if (g.hwndAdminBtn) InvalidateRect(g.hwndAdminBtn, nullptr, TRUE);
         if (mode == 1) DoQueryStock();
         else if (mode == 2) DoAllOrders();
     }
 
-} // namespace ui
-
-// ============================================================
-//  【第 7 部分】主窗口过程
-// ============================================================
-
-namespace ui {
-
+    // ---------- 主窗口过程 ----------
     LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         switch (msg) {
         case WM_CREATE: {
             g.hwndMain = hwnd;
-
-            g.font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            g.font = CreateFontW(-15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                 CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei");
             g.titleFont = CreateFontW(-26, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                 CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei");
 
-            auto mkModeBtn = [&](const wchar_t* text, int x, int id) {
+            auto mkModeBtn = [&](const wchar_t* text, int x, int w, int id) {
                 HWND b = CreateWindowExW(0, L"BUTTON", text,
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-                    x, 16, 98, 32, hwnd, (HMENU)(INT_PTR)id,
+                    x, 16, w, 32, hwnd, (HMENU)(INT_PTR)id,
                     GetModuleHandleW(nullptr), nullptr);
                 SendMessageW(b, WM_SETFONT, (WPARAM)g.font, TRUE);
                 return b;
                 };
-            g.hwndUserBtn = mkModeBtn(L"旅客端", 14, ID_BTN_USER_MODE);
-            g.hwndAdminBtn = mkModeBtn(L"管理端", 118, ID_BTN_ADMIN_MODE);
+            int bx = skins.logo ? 68 : 14;
+            g.hwndUserBtn = mkModeBtn(L"旅客端", bx, 98, ID_BTN_USER_MODE);
+            g.hwndAdminBtn = mkModeBtn(L"管理端", bx + 104, 98, ID_BTN_ADMIN_MODE);
+            g.hwndTimetableBtn = mkModeBtn(L"列车时刻表(CSV)", 10, 195, ID_BTN_TIMETABLE);
 
             g.hwndList = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
                 WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL,
@@ -2129,7 +2147,6 @@ namespace ui {
                 SendMessageW(b, WM_SETFONT, (WPARAM)g.font, TRUE);
                 return b;
                 };
-
             int y = 104;
             g.userBtns.push_back(mkNavBtn(L"查询票价", y, ID_BTN_QFARE)); y += 42;
             g.userBtns.push_back(mkNavBtn(L"余票与高峰日", y, ID_BTN_QSTOCK)); y += 42;
@@ -2149,17 +2166,28 @@ namespace ui {
             g.adminBtns.push_back(mkNavBtn(L"统计", y, ID_BTN_STATS)); y += 42;
             g.adminBtns.push_back(mkNavBtn(L"高峰日管理", y, ID_BTN_HOLIDAY));
 
-            if (skins.hIconBig) {
-                SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)skins.hIconBig);
-                SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)skins.hIconSmall);
-            }
+            if (skins.hIconBig) SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)skins.hIconBig);
+            if (skins.hIconSmall) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)skins.hIconSmall);
 
             ShowUserMode(false);
             ShowAdminMode(false);
             SwitchMode(1);
             UpdateStatus();
+            SetTimer(hwnd, 1, 80, nullptr);
             break;
         }
+        case WM_TIMER:
+            if (wp == 1) {
+                POINT pt; GetCursorPos(&pt);
+                HWND under = WindowFromPoint(pt);
+                if (under != g.hoverBtn) {
+                    HWND old = g.hoverBtn;
+                    g.hoverBtn = under;
+                    if (old) InvalidateRect(old, nullptr, TRUE);
+                    if (under) InvalidateRect(under, nullptr, TRUE);
+                }
+            }
+            break;
         case WM_ERASEBKGND: {
             HDC hdc = (HDC)wp;
             RECT rc; GetClientRect(hwnd, &rc);
@@ -2176,7 +2204,6 @@ namespace ui {
                 FillRect(hdc, &rc, (HBRUSH)(COLOR_BTNFACE + 1));
             }
 
-            // 顶部高铁横幅
             if (skins.banner) {
                 DrawBitmapAlpha(hdc, 0, 0, rc.right, 64, skins.banner);
             }
@@ -2187,42 +2214,40 @@ namespace ui {
                 DeleteObject(b);
             }
 
-            // 横幅上的标题
+            if (skins.logo)
+                DrawBitmapAlpha(hdc, 12, 8, 48, 48, skins.logo);
+
             if (g.titleFont) {
                 HFONT oldF = (HFONT)SelectObject(hdc, g.titleFont);
                 SetBkMode(hdc, TRANSPARENT);
-                RECT tr{ 236, 8, 560, 44 };
+                int titleX = skins.logo ? 280 : 236;
+                RECT tr{ titleX, 6, titleX + 340, 42 };
                 SetTextColor(hdc, RGB(8, 30, 60));
                 OffsetRect(&tr, 1, 1);
-                DrawTextW(hdc, L"高铁票务系统", -1, &tr,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                DrawTextW(hdc, L"高铁票务系统", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 OffsetRect(&tr, -1, -1);
                 SetTextColor(hdc, RGB(255, 255, 255));
-                DrawTextW(hdc, L"高铁票务系统", -1, &tr,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                DrawTextW(hdc, L"高铁票务系统", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 SelectObject(hdc, oldF);
 
                 HFONT oldF2 = (HFONT)SelectObject(hdc, g.font);
-                RECT sr{ 238, 40, 560, 60 };
+                RECT sr{ titleX, 40, titleX + 420, 62 };
                 SetTextColor(hdc, RGB(200, 232, 255));
-                DrawTextW(hdc, L"Rail Ticket System · 旅客 / 管理端一键切换",
+                DrawTextW(hdc, L"Rail Ticket System · 旅客 / 管理端一体平台",
                     -1, &sr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 SelectObject(hdc, oldF2);
             }
 
-            // 状态栏
             if (g.font) {
-                RECT bar{ 8, 68, rc.right - 8, 94 };
+                RECT bar{ 8, 68, rc.right - 8, 96 };
                 HBRUSH barBr = CreateSolidBrush(RGB(232, 243, 253));
                 FillRect(hdc, &bar, barBr);
                 DeleteObject(barBr);
                 FrameRect(hdc, &bar, (HBRUSH)GetStockObject(LTGRAY_BRUSH));
-
                 HFONT oldF = (HFONT)SelectObject(hdc, g.font);
                 SetBkMode(hdc, TRANSPARENT);
                 SetTextColor(hdc, RGB(25, 60, 105));
-                RECT tr = bar;
-                tr.left += 10;
+                RECT tr = bar; tr.left += 10;
                 DrawTextW(hdc, g.statusText.c_str(), -1, &tr,
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 SelectObject(hdc, oldF);
@@ -2233,34 +2258,33 @@ namespace ui {
             int w = LOWORD(lp), h = HIWORD(lp);
             if (g.hwndList)
                 MoveWindow(g.hwndList, 220, 104, w - 232, h - 116, TRUE);
-            InvalidateRect(hwnd, nullptr, FALSE);
+            if (g.hwndTimetableBtn)
+                MoveWindow(g.hwndTimetableBtn, 10, h - 54, 195, 34, TRUE);
+            InvalidateRect(hwnd, nullptr, TRUE);
             break;
         }
         case WM_DRAWITEM:
             DrawOwnerButton((const DRAWITEMSTRUCT*)lp);
             return TRUE;
-        case WM_MOUSEMOVE: {
-            POINT pt{ (short)LOWORD(lp), (short)HIWORD(lp) };
-            HWND hit = ChildWindowFromPoint(hwnd, pt);
-            if (hit && hit != hwnd &&
-                (GetWindowLongW(hit, GWL_STYLE) & BS_TYPEMASK) == BS_OWNERDRAW) {
-                SetHoverButton(hit);
-            }
-            else {
-                SetHoverButton(nullptr);
-            }
-            TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
-            TrackMouseEvent(&tme);
-            break;
-        }
-        case WM_MOUSELEAVE:
-            SetHoverButton(nullptr);
-            break;
         case WM_COMMAND: {
             int id = LOWORD(wp);
             switch (id) {
-            case ID_BTN_USER_MODE: SwitchMode(1); break;
-            case ID_BTN_ADMIN_MODE: SwitchMode(2); break;
+            case ID_BTN_USER_MODE:
+                SwitchMode(1);
+                break;
+            case ID_BTN_ADMIN_MODE:
+                if (g.mode != 2) {
+                    // 如需恢复无密码一键切换，可将下面这段注释掉
+                    std::wstring pwd;
+                    if (!AskPassword(hwnd, L"管理员验证", L"请输入管理端密码：", pwd)) break;
+                    if (pwd != kAdminPassword) {
+                        ShowError(hwnd, "管理员密码错误。");
+                        break;
+                    }
+                }
+                SwitchMode(2);
+                break;
+            case ID_BTN_TIMETABLE: DoShowTimetable(); break;
 
             case ID_BTN_QFARE: DoQueryFare(); break;
             case ID_BTN_QSTOCK: DoQueryStock(); break;
@@ -2282,6 +2306,7 @@ namespace ui {
             break;
         }
         case WM_DESTROY:
+            KillTimer(hwnd, 1);
             if (g.font) DeleteObject(g.font);
             if (g.titleFont) DeleteObject(g.titleFont);
             if (skins.btnNormal) DeleteObject(skins.btnNormal);
@@ -2292,6 +2317,7 @@ namespace ui {
             if (skins.background) DeleteObject(skins.background);
             if (skins.icon) DeleteObject(skins.icon);
             if (skins.watermark) DeleteObject(skins.watermark);
+            if (skins.logo) DeleteObject(skins.logo);
             if (skins.hIconBig) DestroyIcon(skins.hIconBig);
             if (skins.hIconSmall) DestroyIcon(skins.hIconSmall);
             PostQuitMessage(0);
@@ -2305,17 +2331,22 @@ namespace ui {
 } // namespace ui
 
 // ============================================================
-//  【第 8 部分】入口
+//  入口
 // ============================================================
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
+    SetProcessDPIAware();
+
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&icc);
+
+    Gdiplus::GdiplusStartupInput gdiInput;
+    ULONG_PTR gdiToken = 0;
+    Gdiplus::GdiplusStartup(&gdiToken, &gdiInput, nullptr);
 
     std::error_code ec;
     std::filesystem::create_directories("data", ec);
 
-    // 首次运行生成默认贴图资源，然后加载
     ui::GenerateDefaultAssets();
     ui::LoadSkins();
 
@@ -2329,16 +2360,18 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
             "\n是否初始化默认数据（余票各 100、订单清空）？";
         if (MessageBoxW(nullptr, ui::W(prompt).c_str(), L"高铁票务系统",
             MB_YESNO | MB_ICONQUESTION) != IDYES) {
+            Gdiplus::GdiplusShutdown(gdiToken);
             return 0;
         }
         if (!system.initialize_default_data(message)) {
             MessageBoxW(nullptr, ui::W(message).c_str(), L"初始化失败",
                 MB_OK | MB_ICONERROR);
+            Gdiplus::GdiplusShutdown(gdiToken);
             return 1;
         }
     }
 
-    WNDCLASSEXW wc = {};
+    WNDCLASSEXW wc{};
     wc.cbSize = sizeof(WNDCLASSEXW);
     wc.lpfnWndProc = ui::MainWndProc;
     wc.hInstance = hInst;
@@ -2346,15 +2379,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr;
     wc.hIcon = ui::skins.hIconBig;
-    wc.hIconSm = ui::skins.hIconSmall;   // WNDCLASSEXW 支持
+    wc.hIconSm = ui::skins.hIconSmall;
     RegisterClassExW(&wc);
 
-    HWND hwnd = CreateWindowExW(0, L"RailTicketMainWindow",
-        L"高铁票务系统",
-        WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT, CW_USEDEFAULT, 1040, 720,
+    HWND hwnd = CreateWindowExW(0, L"RailTicketMainWindow", L"高铁票务系统",
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1060, 740,
         nullptr, nullptr, hInst, nullptr);
-    if (!hwnd) return 1;
+    if (!hwnd) {
+        Gdiplus::GdiplusShutdown(gdiToken);
+        return 1;
+    }
 
     ShowWindow(hwnd, nCmdShow);
     UpdateWindow(hwnd);
@@ -2364,5 +2398,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+
+    Gdiplus::GdiplusShutdown(gdiToken);
     return (int)msg.wParam;
 }
