@@ -1507,14 +1507,18 @@ namespace ui {
         skins.logo = logo;
     }
 
-    void DrawBitmapAlpha(HDC hdc, int x, int y, int w, int h, HBITMAP hbm, BYTE alpha = 255) {
+    void DrawBitmapAlpha(HDC hdc, int x, int y, int w, int h, HBITMAP hbm,
+        BYTE alpha = 255, int srcX = 0, int srcY = 0,
+        int srcW = 0, int srcH = 0) {
         if (!hbm) return;
         BITMAP bm{};
         GetObjectW(hbm, sizeof(bm), &bm);
+        if (srcW <= 0) srcW = bm.bmWidth;
+        if (srcH <= 0) srcH = bm.bmHeight;
         HDC mem = CreateCompatibleDC(hdc);
         HBITMAP old = (HBITMAP)SelectObject(mem, hbm);
         BLENDFUNCTION bf{ AC_SRC_OVER, 0, alpha, AC_SRC_ALPHA };
-        AlphaBlend(hdc, x, y, w, h, mem, 0, 0, bm.bmWidth, bm.bmHeight, bf);
+        AlphaBlend(hdc, x, y, w, h, mem, srcX, srcY, srcW, srcH, bf);
         SelectObject(mem, old);
         DeleteDC(mem);
     }
@@ -1765,12 +1769,12 @@ namespace ui {
         }
     protected:
         void CreateControls() override {
-            MakeStatic(label_.c_str(), 16, 22, 340, 22, -1);
-            edit_ = MakeEdit(value.c_str(), 16, 52, 340, 26, 2001);
+            MakeStatic(label_.c_str(), 16, 10, 348, 52, -1);
+            edit_ = MakeEdit(value.c_str(), 16, 70, 348, 28, 2001);
             if (isPassword)
                 SendMessageW(edit_, EM_SETPASSWORDCHAR, (WPARAM)L'*', 0);
-            MakeButton(L"确定", 276, 100, 80, 30, IDOK);
-            MakeButton(L"取消", 186, 100, 80, 30, IDCANCEL);
+            MakeButton(L"确定", 276, 110, 88, 32, IDOK);
+            MakeButton(L"取消", 178, 110, 88, 32, IDCANCEL);
             SetFocus(edit_);
         }
         void OnOK() override {
@@ -1788,7 +1792,7 @@ namespace ui {
         std::wstring& out, bool pwd = false) {
         InputDialog dlg;
         dlg.Setup(label, out.c_str(), pwd);
-        if (!dlg.DoModal(parent, title, 380, 145)) return false;
+        if (!dlg.DoModal(parent, title, 380, 154)) return false;
         out = dlg.value;
         return true;
     }
@@ -1915,6 +1919,34 @@ namespace ui {
                 m.fontButtonWidth, m.fontButtonHeight, TRUE);
     }
 
+    void GetMinimumClientSize(int& width, int& height) {
+        const LayoutMetrics m = GetLayoutMetrics();
+        width = std::max(1000, m.sidebarWidth + 640);
+        const int navBottom = m.contentTop + 10 * (m.navHeight + m.navGap);
+        height = std::max(680, navBottom + m.navHeight + 28);
+    }
+
+    void EnsureMinimumWindowSize(HWND hwnd) {
+        if (!hwnd) return;
+        int clientW = 0, clientH = 0;
+        GetMinimumClientSize(clientW, clientH);
+        RECT required{ 0, 0, clientW, clientH };
+        const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
+        const DWORD exStyle =
+            static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+        AdjustWindowRectEx(&required, style, FALSE, exStyle);
+        RECT current{};
+        GetWindowRect(hwnd, &current);
+        const int requiredW = required.right - required.left;
+        const int requiredH = required.bottom - required.top;
+        const int currentW = current.right - current.left;
+        const int currentH = current.bottom - current.top;
+        if (currentW >= requiredW && currentH >= requiredH) return;
+        SetWindowPos(hwnd, nullptr, 0, 0,
+            std::max(currentW, requiredW), std::max(currentH, requiredH),
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
     void ChangeFontSize(HWND hwnd, int delta) {
         const int next = std::max(kMinFontSize, std::min(kMaxFontSize,
             g.fontSize + delta));
@@ -1924,6 +1956,7 @@ namespace ui {
         EnumChildWindows(hwnd, ApplyFontProc, (LPARAM)g.font);
         SaveUiSettings();
         LayoutMainControls(hwnd);
+        EnsureMinimumWindowSize(hwnd);
         AutoSizeListColumns();
         UpdateStatus();
         RedrawWindow(hwnd, nullptr, nullptr,
@@ -2228,53 +2261,63 @@ namespace ui {
     protected:
         void CreateControls() override {
             bool edit = editing;
-            int y = 12;
-            MakeStatic(edit ? L"修改订单" : L"购票", 16, y, 350, 20, -1);
-            y += 28;
+            const int labelX = 24;
+            const int labelW = 112;
+            const int fieldX = 148;
+            const int fieldW = 348;
+            const int rowHeight = 40;
+            int y = 78;
 
-            MakeStatic(L"姓名：", 16, y, 90, 20, -1);
+            MakeStatic(edit ? L"修改订单信息" : L"填写购票信息",
+                labelX, 8, 472, 28, -1);
+            MakeStatic(L"日期格式：YYYY-MM-DD，例如 2000-01-01",
+                labelX, 40, 472, 24, -1);
+
+            MakeStatic(L"姓名：", labelX, y + 4, labelW, 24, -1);
             name_ = MakeEdit(edit ? W(existing.passenger_name).c_str() : L"",
-                112, y - 4, 300, 24, 2101);
-            y += 32;
+                fieldX, y, fieldW, 28, 2101);
+            y += rowHeight;
 
-            MakeStatic(L"出生日期（YYYY-MM-DD）：", 16, y, 160, 20, -1);
+            MakeStatic(L"出生日期：", labelX, y + 4, labelW, 24, -1);
             birth_ = MakeEdit(edit ? W(rail::format_date(existing.birth_date)).c_str() : L"1990-01-01",
-                182, y - 4, 230, 24, 2102);
-            y += 32;
+                fieldX, y, fieldW, 28, 2102);
+            y += rowHeight;
 
-            MakeStatic(L"出行日期（YYYY-MM-DD）：", 16, y, 160, 20, -1);
+            MakeStatic(L"出行日期：", labelX, y + 4, labelW, 24, -1);
             travel_ = MakeEdit(edit ? W(rail::format_date(existing.travel_date)).c_str() : L"",
-                182, y - 4, 230, 24, 2103);
-            y += 32;
+                fieldX, y, fieldW, 28, 2103);
+            y += rowHeight;
 
-            MakeStatic(L"座位等级：", 16, y, 90, 20, -1);
-            seat_ = MakeCombo(112, y - 4, 300, 200, 2104);
+            MakeStatic(L"座位等级：", labelX, y + 4, labelW, 24, -1);
+            seat_ = MakeCombo(fieldX, y, fieldW, 200, 2104);
             for (int i = 0; i < rail::kSeatClassCount; ++i)
                 SendMessageW(seat_, CB_ADDSTRING, 0,
                     (LPARAM)W(rail::seat_class_name((rail::SeatClass)i)).c_str());
             SendMessageW(seat_, CB_SETCURSEL, edit ? (int)existing.seat : 0, 0);
-            y += 32;
+            y += rowHeight;
 
-            MakeStatic(L"票的类型：", 16, y, 90, 20, -1);
-            ticket_ = MakeCombo(112, y - 4, 300, 200, 2105);
+            MakeStatic(L"票种：", labelX, y + 4, labelW, 24, -1);
+            ticket_ = MakeCombo(fieldX, y, fieldW, 200, 2105);
             for (int i = 0; i < rail::kTicketTypeCount; ++i)
                 SendMessageW(ticket_, CB_ADDSTRING, 0,
                     (LPARAM)W(rail::ticket_type_name((rail::TicketType)i)).c_str());
             SendMessageW(ticket_, CB_SETCURSEL, edit ? (int)existing.ticket : 0, 0);
-            y += 32;
+            y += rowHeight;
 
-            MakeStatic(L"数量（1-9）：", 16, y, 100, 20, -1);
+            MakeStatic(L"数量：", labelX, y + 4, labelW, 24, -1);
             qty_ = MakeEdit(edit ? std::to_wstring(existing.quantity).c_str() : L"1",
-                122, y - 4, 80, 24, 2106);
-            y += 32;
+                fieldX, y, 100, 28, 2106);
+            MakeStatic(L"1～9 张", fieldX + 110, y + 4, 140, 24, -1);
+            y += rowHeight;
 
-            pref_ = MakeCheck(L"优待票（残疾军人/消防救援人员等）", 16, y, 380, 24, 2107);
+            pref_ = MakeCheck(L"优待票（残疾军人、消防救援人员等）",
+                labelX, y, 472, 28, 2107);
             if (edit && existing.passenger == rail::PassengerType::Preferential)
                 SendMessageW(pref_, BM_SETCHECK, BST_CHECKED, 0);
-            y += 36;
+            y += 44;
 
-            MakeButton(L"确定", 240, y + 8, 84, 32, IDOK);
-            MakeButton(L"取消", 150, y + 8, 84, 32, IDCANCEL);
+            MakeButton(L"确认", 388, y, 108, 36, IDOK);
+            MakeButton(L"取消", 268, y, 108, 36, IDCANCEL);
             SetFocus(name_);
         }
         void OnOK() override {
@@ -2336,7 +2379,7 @@ namespace ui {
 
     void DoBuyTicket(bool adminMode) {
         TicketDialog dlg;
-        if (dlg.DoModal(g.hwndMain, adminMode ? L"管理端-代客下单" : L"购票", 470, 410)) {
+        if (dlg.DoModal(g.hwndMain, adminMode ? L"管理端-代客下单" : L"购票", 520, 414)) {
             ShowInfo(g.hwndMain, dlg.ok_msg_);
             UpdateStatus();
             if (adminMode) DoAllOrders();
@@ -2353,7 +2396,7 @@ namespace ui {
         TicketDialog dlg;
         dlg.editing = true;
         dlg.existing = *o;
-        if (dlg.DoModal(g.hwndMain, L"修改订单", 470, 410)) {
+        if (dlg.DoModal(g.hwndMain, L"修改订单", 520, 414)) {
             ShowInfo(g.hwndMain, dlg.ok_msg_);
             UpdateStatus();
             DoAllOrders();
@@ -2364,24 +2407,26 @@ namespace ui {
     class HolidayDialog : public ModalDialog {
     protected:
         void CreateControls() override {
-            MakeStatic(L"高峰日列表（按节假日价计费）：", 16, 12, 300, 20, -1);
+            MakeStatic(L"自定义高峰日", 16, 8, 456, 24, -1);
+            MakeStatic(L"日期格式：YYYY-MM-DD 或 YYYYMMDD",
+                16, 34, 456, 24, -1);
             list_ = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
                 WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL,
-                16, 36, 420, 250, Handle(), (HMENU)(INT_PTR)2201,
+                16, 62, 456, 242, Handle(), (HMENU)(INT_PTR)2201,
                 GetModuleHandleW(nullptr), nullptr);
             ListView_SetExtendedListViewStyle(list_, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
             ListView_SetBkColor(list_, RGB(252, 254, 255));
             ListView_SetTextBkColor(list_, RGB(242, 249, 255));
             LVCOLUMNW c = {};
             c.mask = LVCF_TEXT | LVCF_WIDTH;
-            c.cx = 380; c.pszText = const_cast<wchar_t*>(L"日期");
+            c.cx = 424; c.pszText = const_cast<wchar_t*>(L"日期");
             ListView_InsertColumn(list_, 0, &c);
 
-            MakeStatic(L"日期（YYYYMMDD 或 YYYY-MM-DD）：", 16, 302, 220, 20, -1);
-            edit_ = MakeEdit(L"", 242, 296, 194, 26, 2202);
-            MakeButton(L"添加", 16, 340, 90, 32, 2203);
-            MakeButton(L"删除选中", 116, 340, 110, 32, 2204);
-            MakeButton(L"关闭", 346, 340, 90, 32, IDCANCEL);
+            MakeStatic(L"日期：", 16, 322, 100, 22, -1);
+            edit_ = MakeEdit(L"", 130, 314, 342, 30, 2202);
+            MakeButton(L"添加", 16, 362, 92, 34, 2203);
+            MakeButton(L"删除选中", 118, 362, 116, 34, 2204);
+            MakeButton(L"关闭", 362, 362, 110, 34, IDCANCEL);
             Refresh();
         }
         void Refresh() {
@@ -2427,7 +2472,7 @@ namespace ui {
 
     void DoHolidayManage() {
         HolidayDialog dlg;
-        dlg.DoModal(g.hwndMain, L"高峰日管理", 460, 430);
+        dlg.DoModal(g.hwndMain, L"高峰日管理", 488, 412);
         if (g.mode == 2) DoAllOrders();
         else DoQueryStock();
         UpdateStatus();
@@ -2446,6 +2491,20 @@ namespace ui {
     // ---------- 主窗口过程 ----------
     LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         switch (msg) {
+        case WM_GETMINMAXINFO: {
+            auto* info = reinterpret_cast<MINMAXINFO*>(lp);
+            int clientW = 0, clientH = 0;
+            GetMinimumClientSize(clientW, clientH);
+            RECT required{ 0, 0, clientW, clientH };
+            const DWORD style =
+                static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
+            const DWORD exStyle =
+                static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+            AdjustWindowRectEx(&required, style, FALSE, exStyle);
+            info->ptMinTrackSize.x = required.right - required.left;
+            info->ptMinTrackSize.y = required.bottom - required.top;
+            return 0;
+        }
         case WM_CREATE: {
             g.hwndMain = hwnd;
             RecreateUiFonts();
@@ -2552,14 +2611,25 @@ namespace ui {
                 FillRect(hdc, &rc, (HBRUSH)(COLOR_BTNFACE + 1));
             }
 
-            if (skins.banner) {
-                DrawBitmapAlpha(hdc, 0, 0, rc.right, m.headerHeight, skins.banner);
-            }
-            else {
-                RECT br{ 0, 0, rc.right, m.headerHeight };
-                HBRUSH b = CreateSolidBrush(RGB(16, 86, 150));
-                FillRect(hdc, &br, b);
-                DeleteObject(b);
+            RECT header{ 0, 0, rc.right, m.headerHeight };
+            HBRUSH headerBrush = CreateSolidBrush(RGB(11, 58, 108));
+            FillRect(hdc, &header, headerBrush);
+            DeleteObject(headerBrush);
+            if (skins.banner && skins.bannerH > 0) {
+                const int fullWidth =
+                    MulDiv(skins.bannerW, m.headerHeight, skins.bannerH);
+                const int destWidth = std::min(fullWidth, static_cast<int>(rc.right));
+                const int destX = static_cast<int>(rc.right) - destWidth;
+                int srcX = 0;
+                int srcWidth = skins.bannerW;
+                if (fullWidth > rc.right) {
+                    srcWidth = std::max(1,
+                        MulDiv(static_cast<int>(rc.right), skins.bannerH,
+                            m.headerHeight));
+                    srcX = std::max(0, skins.bannerW - srcWidth);
+                }
+                DrawBitmapAlpha(hdc, destX, 0, destWidth, m.headerHeight,
+                    skins.banner, 255, srcX, 0, srcWidth, skins.bannerH);
             }
 
             if (skins.logo)
@@ -2751,7 +2821,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
     RegisterClassExW(&wc);
 
     HWND hwnd = CreateWindowExW(0, L"RailTicketMainWindow", L"高铁票务系统",
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1060, 740,
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1120, 780,
         nullptr, nullptr, hInst, nullptr);
     if (!hwnd) {
         Gdiplus::GdiplusShutdown(gdiToken);
