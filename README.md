@@ -1,14 +1,14 @@
-# 高铁票务系统（单文件跨平台版）
+# 高铁票务系统（Windows GUI / macOS 终端版）
 
 > High-Speed Rail Ticketing System
 
-本项目参照 `ConsoleApplication1` 压缩包中的单文件工程结构，将原有 `src/` 多文件
-实现合并为一个 [src/rail_ticket.cpp](src/rail_ticket.cpp)：
+项目以远端 M3 代码为基础统一整理：
 
-- Windows：使用 Win32 API 构建图形界面（GUI）；
-- macOS / Linux：使用同一份源码中的跨平台终端 UI，无额外第三方依赖；
-- 业务规则、订单管理、库存、高峰日配置和 CSV 持久化均在单文件中完成；
-- 数据文件统一为 `stock.csv`、`orders.csv`、`holidays.csv`。
+- Windows：构建 [src/RailSystemUI.cpp](src/RailSystemUI.cpp)，使用 Win32 GUI、
+  GDI+ 贴图和列车时刻表；
+- macOS / Linux：构建 [src/rail_ticket.cpp](src/rail_ticket.cpp) 中的跨平台终端 UI；
+- 两端使用相同的票价、乘客类型、库存、订单、高峰日和 CSV 业务规则；
+- 数据文件统一为 `stock.csv`、`orders.csv`、`holidays.csv` 和 `timetable.csv`。
 
 ## 功能
 
@@ -20,6 +20,9 @@
 - 购票前自动试算并确认，显示乘客类型、日期类型、单价、团体折扣和占用座位；
 - 按姓名模糊查询我的订单；
 - 按订单号退票并恢复余票。
+- Windows GUI 支持列车时刻表、可选 PNG Logo/图标以及自动生成的界面贴图。
+- 状态栏右侧 `A-` / `A+` 可调整界面字号（14～26），设置保存到
+  `data/ui_settings.ini`。
 
 ### 管理端
 
@@ -28,6 +31,7 @@
 - 补充余票、按总价升序排列订单；
 - 订单数、票数、销售额、平均票价和分类销量统计；
 - 添加/删除自定义高峰日，修改后自动重算已有订单票价。
+- Windows GUI 管理端默认密码为 `admin123`。
 
 ## 计价规则（参照压缩包）
 
@@ -84,7 +88,8 @@ cmake --build build --config Release
 .\build\Release\rail_ticket_app.exe
 ```
 
-Windows 下 CMake 自动生成 Win32 GUI 程序，并链接 `user32`、`gdi32`、`comctl32`。
+Windows 下 CMake 自动编译 `src/RailSystemUI.cpp`，并链接 `user32`、`gdi32`、
+`comctl32`、`gdiplus`、`msimg32`。
 
 CMake 构建完成后会把 `data/` 复制到可执行文件旁，Windows GUI 会把工作目录切换到
 可执行文件所在目录，因此直接双击运行即可读取同目录的数据文件。
@@ -99,10 +104,18 @@ ctest --test-dir build -C Release --output-on-failure
 
 ```bash
 ./build/rail_ticket_tests
+./build/rail_system_ui_core_tests
 ./build/rail_ticket_tests --check-data data
 ```
 
-当前测试包含 10 组核心测试：
+CTest 当前注册 3 项测试：
+
+- `rail_core_tests`：单文件核心的 10 组测试；
+- `rail_system_ui_core_tests`：Windows GUI 版本业务核心的 CSV、节假日重算、
+  库存和退票测试；
+- `sample_data_check`：仓库样例数据校验。
+
+`rail_ticket_tests` 覆盖：
 
 - 日期合法性、闰年、日期解析、年龄；
 - 日期类型（平日/周末暑运/节假日/自定义高峰日）；
@@ -140,6 +153,13 @@ date
 2025-01-29
 ```
 
+`data/timetable.csv`：
+
+```csv
+车次,出发站,到达站,发车时间,到达时间,历时,二等座,一等座,商务座
+G1,北京南,上海虹桥,09:00,13:28,4小时28分,553,933,1748
+```
+
 保存时写入 UTF-8 BOM；加载时兼容 BOM、CRLF、空行、`#` 注释、带引号 CSV 字段和
 `YYYY-MM-DD` / `YYYYMMDD` 日期格式。订单、库存和高峰日均采用“内存事务 + 写盘
 失败回滚”的处理方式。
@@ -154,19 +174,28 @@ date
 │   ├── stock.csv
 │   ├── orders.csv
 │   ├── holidays.csv
+│   ├── timetable.csv
+│   ├── ui_settings.ini
 │   └── README.txt
 ├── docs/
 │   ├── 功能说明.md
 │   ├── 需求实现对照.md
 │   ├── 测试用例.md
 │   ├── 开发日志.md
+│   ├── Release说明.md
 │   └── AI使用说明.md
 ├── src/
-│   └── rail_ticket.cpp
+│   ├── RailSystemUI.cpp     # Windows Win32 GUI
+│   └── rail_ticket.cpp      # 跨平台核心与 macOS/Linux 终端 UI
 ├── tests/
-│   └── TestRail.cpp
+│   ├── TestRail.cpp
+│   └── TestRailSystemUI.cpp
 └── Legacy/                  # 历史版本存档，不参与构建
 ```
 
-`src/rail_ticket.cpp` 在测试时可定义 `RAIL_TICKET_NO_UI`，从而只编译业务核心；
-`tests/TestRail.cpp` 直接包含该单文件并运行测试，无需额外的公共头文件。
+`src/rail_ticket.cpp` 在测试时可定义 `RAIL_TICKET_NO_UI`；`src/RailSystemUI.cpp`
+在测试时可定义 `RAIL_SYSTEM_CORE_ONLY`，从而不依赖 Win32 头文件运行核心测试。
+
+`Release.zip` 是最新生成的 Windows 64 位便携发布包，包含
+`rail_ticket_app.exe`、`assets/`、`data/`、发布说明和 `SHA256SUMS.txt`。它不包含
+PDB 调试符号，也不需要额外安装 MinGW 运行库 DLL。

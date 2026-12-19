@@ -6,10 +6,12 @@
 #define NOMINMAX
 #endif
 
+#ifndef RAIL_SYSTEM_CORE_ONLY
 #include <windows.h>
 #include <commctrl.h>
 #include <objidl.h>
 #include <gdiplus.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -32,18 +34,25 @@
 #include <utility>
 #include <vector>
 
+#ifndef RAIL_SYSTEM_CORE_ONLY
+#ifdef _MSC_VER
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "msimg32.lib")
 #pragma comment(lib, "gdiplus.lib")
+#endif
+#endif
 
 // ============================================================
 //  按钮 ID 宏（必须在使用前定义）
 // ============================================================
+#ifndef RAIL_SYSTEM_CORE_ONLY
 #define ID_BTN_USER_MODE   1001
 #define ID_BTN_ADMIN_MODE  1002
 #define ID_BTN_TIMETABLE   1003
+#define ID_BTN_FONT_DOWN   1004
+#define ID_BTN_FONT_UP     1005
 
 #define ID_BTN_QFARE       1101
 #define ID_BTN_QSTOCK      1102
@@ -62,6 +71,7 @@
 #define ID_BTN_HOLIDAY     1209
 
 #define ID_LISTVIEW        1301
+#endif
 
 // ============================================================
 //  业务逻辑 rail
@@ -197,13 +207,47 @@ namespace internal {
     }
 
     inline std::vector<std::string> split_csv(const std::string& line) {
-        std::vector<std::string> fs; std::string f;
-        for (char c : line) {
-            if (c == ',') { fs.push_back(f); f.clear(); }
-            else f += c;
+        std::vector<std::string> fields;
+        std::string field;
+        bool in_quotes = false;
+        for (std::size_t i = 0; i < line.size(); ++i) {
+            const char ch = line[i];
+            if (in_quotes) {
+                if (ch == '"') {
+                    if (i + 1 < line.size() && line[i + 1] == '"') {
+                        field += '"';
+                        ++i;
+                    } else {
+                        in_quotes = false;
+                    }
+                } else {
+                    field += ch;
+                }
+            } else if (ch == '"') {
+                in_quotes = true;
+            } else if (ch == ',') {
+                fields.push_back(field);
+                field.clear();
+            } else {
+                field += ch;
+            }
         }
-        fs.push_back(f);
-        return fs;
+        if (in_quotes) return {};
+        fields.push_back(field);
+        return fields;
+    }
+
+    inline std::string escape_csv(const std::string& field) {
+        if (field.find_first_of(",\"\r\n") == std::string::npos) {
+            return field;
+        }
+        std::string escaped = "\"";
+        for (char ch : field) {
+            if (ch == '"') escaped += '"';
+            escaped += ch;
+        }
+        escaped += '"';
+        return escaped;
     }
 }
 
@@ -665,7 +709,8 @@ namespace rail {
     bool RailTicketSystem::load_inventory(std::string& msg) {
         std::ifstream in(stock_);
         if (!in) { msg = "库存文件不存在：" + stock_; return false; }
-        Inventory loaded; loaded.available.fill(-1);
+        Inventory loaded = default_inventory();
+        std::array<bool, kSeatClassCount> seen{};
         std::string line; size_t ln = 0;
         while (std::getline(in, line)) {
             ++ln;
@@ -675,19 +720,20 @@ namespace rail {
             if (t.empty() || t.front() == '#') continue;
             auto fs = internal::split_csv(line);
             if (!fs.empty() && internal::trim(fs[0]) == "seat_class") continue;
-            if (fs.size() != 2) { msg = "库存文件格式错误（行 " + std::to_string(ln) + "）。"; return false; }
+            if (fs.size() != 2) continue;
             SeatClass sc;
-            if (!parse_seat_class(fs[0], sc)) { msg = "未知座位等级：" + fs[0]; return false; }
+            if (!parse_seat_class(fs[0], sc)) continue;
             int q = 0;
-            if (!internal::parseInt(fs[1], q) || q < 0) { msg = "库存数量无效。"; return false; }
-            if (loaded.available[(size_t)sc] >= 0) { msg = "重复座位等级。"; return false; }
+            if (!internal::parseInt(fs[1], q) || q < 0 || q > kMaxInventory) continue;
+            if (seen[(size_t)sc]) continue;
+            seen[(size_t)sc] = true;
             loaded.available[(size_t)sc] = q;
         }
-        for (int q : loaded.available) if (q < 0) { msg = "库存文件缺少座位等级。"; return false; }
         inv_ = loaded; return true;
     }
 
     bool RailTicketSystem::load_holidays(std::string& msg) {
+        (void)msg;
         std::ifstream in(holiday_);
         if (!in) { holidays_.clear(); holiday_loaded_ = false; return true; }
         HolidayCalendar loaded;
@@ -699,10 +745,11 @@ namespace rail {
             std::string t = internal::trim(line);
             if (t.empty() || t.front() == '#') continue;
             auto fs = internal::split_csv(line);
+            if (fs.empty()) continue;
             std::string ds = internal::trim(fs[0]);
             if (ds == "date" || ds == "日期") continue;
             Date h; std::string e;
-            if (!parse_date(ds, h, e)) { msg = "高峰日文件行 " + std::to_string(ln) + " 无效。"; return false; }
+            if (!parse_date(ds, h, e)) continue;
             if (std::find(loaded.begin(), loaded.end(), h) == loaded.end())
                 loaded.push_back(h);
         }
@@ -725,9 +772,9 @@ namespace rail {
             if (t.empty() || t.front() == '#') continue;
             auto fs = internal::split_csv(line);
             if (!fs.empty() && internal::trim(fs[0]) == "id") continue;
-            if (fs.size() != 12) { msg = "订单文件行 " + std::to_string(ln) + " 字段数错误。"; return false; }
+            if (fs.size() != 12) continue;
             TicketOrder o;
-            if (!parse_positive_int(fs[0], o.id)) { msg = "订单号无效。"; return false; }
+            if (!parse_positive_int(fs[0], o.id)) continue;
             o.passenger_name = internal::trim(fs[1]);
             std::string e;
             if (!parse_date(fs[2], o.birth_date, e) ||
@@ -735,31 +782,32 @@ namespace rail {
                 !parse_seat_class(fs[4], o.seat) ||
                 !parse_passenger_type(fs[5], o.passenger) ||
                 !parse_ticket_type(fs[6], o.ticket)) {
-                msg = "行 " + std::to_string(ln) + " 数据无效：" + e; return false;
+                continue;
             }
             if (!parse_positive_int(fs[7], o.quantity) ||
                 !parse_positive_int(fs[8], o.seats_used) ||
                 !parse_day_type(fs[9], o.day_type) ||
                 !parse_price(fs[10], o.unit_price) ||
                 !parse_price(fs[11], o.total_price)) {
-                msg = "行 " + std::to_string(ln) + " 数量/价格无效。"; return false;
+                continue;
             }
-            if (!validate_order_input(o.passenger_name, o.birth_date, o.travel_date, msg))
-                return false;
+            std::string validation_error;
+            if (!validate_order_input(o.passenger_name, o.birth_date, o.travel_date,
+                validation_error)) continue;
             SpecialRequest sp = (o.passenger == PassengerType::Preferential)
                 ? SpecialRequest::Preferential : SpecialRequest::None;
             TicketSelection sel;
             std::string pe;
             if (!select_ticket(o.birth_date, o.travel_date, o.seat, o.ticket,
                 sp, sel, pe, holidays_, o.quantity) || sel.passenger != o.passenger) {
-                msg = "行 " + std::to_string(ln) + " 乘客类型与年龄不符。"; return false;
+                continue;
             }
             o.age = calculate_age(o.birth_date, o.travel_date);
             o.day_type = sel.day; o.unit_price = sel.unit_price;
             o.total_price = sel.total_price; o.seats_used = sel.seats_required;
             if (std::find_if(loaded.begin(), loaded.end(),
                 [&o](const TicketOrder& x) { return x.id == o.id; }) != loaded.end()) {
-                msg = "订单号重复。"; return false;
+                continue;
             }
             hi = std::max(hi, o.id);
             loaded.push_back(o);
@@ -769,9 +817,9 @@ namespace rail {
     }
 
     bool RailTicketSystem::save_inventory(std::string& msg) {
-        std::ofstream out(stock_, std::ios::trunc);
+        std::ofstream out(stock_, std::ios::binary | std::ios::trunc);
         if (!out) { msg = "库存保存失败：" + stock_; return false; }
-        out << kStockHeader << '\n';
+        out << "\xEF\xBB\xBF" << kStockHeader << '\n';
         for (size_t i = 0; i < kSeatClassCount; ++i)
             out << seat_class_key((SeatClass)i) << ',' << inv_.available[i] << '\n';
         out.flush();
@@ -780,11 +828,12 @@ namespace rail {
     }
 
     bool RailTicketSystem::save_orders(std::string& msg) {
-        std::ofstream out(order_, std::ios::trunc);
+        std::ofstream out(order_, std::ios::binary | std::ios::trunc);
         if (!out) { msg = "订单保存失败：" + order_; return false; }
-        out << kOrderHeader << '\n' << std::fixed << std::setprecision(2);
+        out << "\xEF\xBB\xBF" << kOrderHeader << '\n'
+            << std::fixed << std::setprecision(2);
         for (auto& o : orders_) {
-            out << o.id << ',' << o.passenger_name << ','
+            out << o.id << ',' << internal::escape_csv(o.passenger_name) << ','
                 << format_date(o.birth_date) << ',' << format_date(o.travel_date) << ','
                 << seat_class_key(o.seat) << ',' << passenger_type_key(o.passenger) << ','
                 << ticket_type_key(o.ticket) << ',' << o.quantity << ',' << o.seats_used << ','
@@ -817,8 +866,14 @@ namespace rail {
         if (!save_holidays(sm)) { holidays_ = o; msg = "添加失败：" + sm; return false; }
         msg = "已把 " + format_date(d) + " 设为高峰日。";
         int ch = 0; std::string rm;
-        if (recalculate_orders(ch, rm) && ch > 0)
-            msg += " 重算 " + std::to_string(ch) + " 条订单。";
+        if (!recalculate_orders(ch, rm)) {
+            holidays_ = o;
+            std::string rollback;
+            save_holidays(rollback);
+            msg = "添加失败：订单重算未保存（" + rm + "）。";
+            return false;
+        }
+        if (ch > 0) msg += " 重算 " + std::to_string(ch) + " 条订单。";
         return true;
     }
 
@@ -831,12 +886,19 @@ namespace rail {
         if (!save_holidays(sm)) { holidays_ = o; msg = "删除失败：" + sm; return false; }
         msg = "已移出 " + format_date(d) + "。";
         int ch = 0; std::string rm;
-        if (recalculate_orders(ch, rm) && ch > 0)
-            msg += " 重算 " + std::to_string(ch) + " 条订单。";
+        if (!recalculate_orders(ch, rm)) {
+            holidays_ = o;
+            std::string rollback;
+            save_holidays(rollback);
+            msg = "删除失败：订单重算未保存（" + rm + "）。";
+            return false;
+        }
+        if (ch > 0) msg += " 重算 " + std::to_string(ch) + " 条订单。";
         return true;
     }
 
     bool RailTicketSystem::recalculate_orders(int& changed, std::string& msg) {
+        const std::vector<TicketOrder> original_orders = orders_;
         changed = 0; bool dirty = false;
         for (auto& o : orders_) {
             SpecialRequest sp = (o.passenger == PassengerType::Preferential)
@@ -853,20 +915,29 @@ namespace rail {
             o.day_type = sel.day; o.unit_price = sel.unit_price;
             o.total_price = sel.total_price; o.seats_used = sel.seats_required;
         }
-        if (dirty) { std::string sm; if (!save_orders(sm)) { msg = sm; return false; } }
+        if (dirty) {
+            std::string sm;
+            if (!save_orders(sm)) {
+                orders_ = original_orders;
+                msg = sm;
+                return false;
+            }
+        }
         msg = "订单票价已重算。"; return true;
     }
 
     bool RailTicketSystem::save_holidays(std::string& msg) {
-        std::ofstream out(holiday_, std::ios::trunc);
+        std::ofstream out(holiday_, std::ios::binary | std::ios::trunc);
         if (!out) { msg = "高峰日保存失败。"; return false; }
-        out << kHolidayHeader << '\n';
+        out << "\xEF\xBB\xBF" << kHolidayHeader << '\n';
         for (auto& h : holidays_) out << format_date(h) << '\n';
         out.flush();
         if (!out) { msg = "高峰日写入失败。"; return false; }
         return true;
     }
 }
+
+#ifndef RAIL_SYSTEM_CORE_ONLY
 
 // ============================================================
 //  GUI 层
@@ -875,6 +946,11 @@ namespace rail {
 namespace ui {
 
     constexpr const wchar_t* kAdminPassword = L"admin123"; // 管理端密码，可修改
+    constexpr int kDefaultFontSize = 19;
+    constexpr int kMinFontSize = 14;
+    constexpr int kMaxFontSize = 26;
+    constexpr int kFontStep = 2;
+    constexpr const char* kUiSettingsPath = "data/ui_settings.ini";
 
     std::wstring W(const std::string& s) {
         if (s.empty()) return L"";
@@ -946,14 +1022,57 @@ namespace ui {
         HWND hwndUserBtn = nullptr;
         HWND hwndAdminBtn = nullptr;
         HWND hwndTimetableBtn = nullptr;
+        HWND hwndFontDown = nullptr;
+        HWND hwndFontUp = nullptr;
         HWND hoverBtn = nullptr;
         int mode = 0;
+        int fontSize = kDefaultFontSize;
         std::vector<HWND> userBtns;
         std::vector<HWND> adminBtns;
         HFONT font = nullptr;
         HFONT titleFont = nullptr;
         std::wstring statusText;
     } g;
+
+    HFONT CreateUiFont(int pixel_size, int weight) {
+        return CreateFontW(-pixel_size, 0, 0, 0, weight, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei");
+    }
+
+    void RecreateUiFonts() {
+        if (g.font) DeleteObject(g.font);
+        if (g.titleFont) DeleteObject(g.titleFont);
+        g.font = CreateUiFont(g.fontSize, FW_NORMAL);
+        g.titleFont = CreateUiFont(g.fontSize + 8, FW_BOLD);
+    }
+
+    BOOL CALLBACK ApplyFontProc(HWND child, LPARAM font) {
+        SendMessageW(child, WM_SETFONT, (WPARAM)font, TRUE);
+        return TRUE;
+    }
+
+    void LoadUiSettings() {
+        g.fontSize = kDefaultFontSize;
+        std::ifstream in(kUiSettingsPath);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            const std::size_t eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            if (internal::trim(line.substr(0, eq)) != "font_size") continue;
+            int value = 0;
+            if (internal::parseInt(line.substr(eq + 1), value)) {
+                g.fontSize = std::max(kMinFontSize, std::min(kMaxFontSize, value));
+            }
+            break;
+        }
+    }
+
+    void SaveUiSettings() {
+        std::ofstream out(kUiSettingsPath, std::ios::binary | std::ios::trunc);
+        if (out) out << "font_size=" << g.fontSize << '\n';
+    }
 
     inline uint32_t ARGB(uint8_t a, uint8_t r, uint8_t g, uint8_t b) {
         return ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
@@ -1038,7 +1157,10 @@ namespace ui {
         HDC screen = GetDC(nullptr);
         HBITMAP hbm = CreateDIBSection(screen, &dib, DIB_RGB_COLORS, &bits, nullptr, 0);
         ReleaseDC(nullptr, screen);
-        if (!hbm || !bits) return false;
+        if (!hbm || !bits) {
+            if (hbm) DeleteObject(hbm);
+            return false;
+        }
 
         uint32_t* dst = (uint32_t*)bits;
         for (int y = 0; y < h; ++y) {
@@ -1106,6 +1228,9 @@ namespace ui {
                     : base + (ptrdiff_t)(h - 1 - y) * (-stride);
                 memcpy(dst + (size_t)y * w * 4, row, (size_t)w * 4);
             }
+        } else if (hbm) {
+            DeleteObject(hbm);
+            hbm = nullptr;
         }
         bmp.UnlockBits(&data);
         return hbm;
@@ -1633,9 +1758,23 @@ namespace ui {
                 << L" " << inv.available[(size_t)i];
         }
         s << L"        订单 " << g.sys->orders().size()
-            << L" 条   |   高峰日 " << g.sys->holiday_count() << L" 个";
+            << L" 条   |   高峰日 " << g.sys->holiday_count()
+            << L" 个   |   字号 " << g.fontSize;
         g.statusText = s.str();
         RefreshHeader();
+    }
+
+    void ChangeFontSize(HWND hwnd, int delta) {
+        const int next = std::max(kMinFontSize, std::min(kMaxFontSize,
+            g.fontSize + delta));
+        if (next == g.fontSize) return;
+        g.fontSize = next;
+        RecreateUiFonts();
+        EnumChildWindows(hwnd, ApplyFontProc, (LPARAM)g.font);
+        SaveUiSettings();
+        UpdateStatus();
+        RedrawWindow(hwnd, nullptr, nullptr,
+            RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
     }
 
     void ShowUserMode(bool on) { for (HWND h : g.userBtns) ShowWindow(h, on ? SW_SHOW : SW_HIDE); }
@@ -1645,19 +1784,24 @@ namespace ui {
     void DoQueryFare() {
         SetupListColumns({
             { L"日期类型", 150 },
+            { L"座位等级", 100 },
             { L"儿童票", 100 },{ L"学生票", 100 },{ L"成人票", 100 },
             { L"老年票", 100 },{ L"优待票", 100 }
             });
         for (int d = 0; d < rail::kDayTypeCount; ++d) {
             rail::DayType dt = (rail::DayType)d;
-            std::vector<std::wstring> row;
-            row.push_back(W(rail::day_type_name(dt)));
-            for (int p = 0; p < rail::kPassengerTypeCount; ++p) {
-                double price = rail::ticket_price(rail::SeatClass::Second, dt,
-                    (rail::PassengerType)p, rail::TicketType::OneWay);
-                row.push_back(W(Money(price)) + L" 元");
+            for (int s = 0; s < rail::kSeatClassCount; ++s) {
+                rail::SeatClass seat = (rail::SeatClass)s;
+                std::vector<std::wstring> row;
+                row.push_back(W(rail::day_type_name(dt)));
+                row.push_back(W(rail::seat_class_name(seat)));
+                for (int p = 0; p < rail::kPassengerTypeCount; ++p) {
+                    double price = rail::ticket_price(seat, dt,
+                        (rail::PassengerType)p, rail::TicketType::OneWay);
+                    row.push_back(W(Money(price)) + L" 元");
+                }
+                AddRow(row);
             }
-            AddRow(row);
         }
     }
 
@@ -1769,9 +1913,14 @@ namespace ui {
             << "\n合计：" << std::fixed << std::setprecision(2) << o->total_price << " 元";
         if (!Confirm(g.hwndMain, msg.str())) return;
         std::string m;
-        g.sys->remove_order(id, m);
+        if (!g.sys->remove_order(id, m)) {
+            ShowError(g.hwndMain, m);
+            UpdateStatus();
+            return;
+        }
         ShowInfo(g.hwndMain, m);
         UpdateStatus();
+        if (g.mode == 1) DoQueryStock();
     }
 
     void DoAllOrders() {
@@ -1857,9 +2006,14 @@ namespace ui {
         if (!o) { ShowError(g.hwndMain, "未找到订单。"); return; }
         if (!Confirm(g.hwndMain, "确认删除该订单并恢复余票？")) return;
         std::string m;
-        g.sys->remove_order(id, m);
+        if (!g.sys->remove_order(id, m)) {
+            ShowError(g.hwndMain, m);
+            UpdateStatus();
+            return;
+        }
         ShowInfo(g.hwndMain, m);
         UpdateStatus();
+        DoAllOrders();
     }
 
     void DoAddStock() {
@@ -1873,14 +2027,21 @@ namespace ui {
         int qty = 0;
         if (!internal::parseInt(U8(qtyStr), qty)) { ShowError(g.hwndMain, "数量无效。"); return; }
         std::string m;
-        g.sys->add_stock(sc, qty, m);
+        if (!g.sys->add_stock(sc, qty, m)) {
+            ShowError(g.hwndMain, m);
+            UpdateStatus();
+            return;
+        }
         ShowInfo(g.hwndMain, m);
         UpdateStatus();
     }
 
     void DoSortOrders() {
         std::string m;
-        g.sys->sort_by_price(m);
+        if (!g.sys->sort_by_price(m)) {
+            ShowError(g.hwndMain, m);
+            return;
+        }
         ShowInfo(g.hwndMain, m);
         DoAllOrders();
     }
@@ -1907,28 +2068,29 @@ namespace ui {
     // ---------- 购票/修改订单对话框 ----------
     class TicketDialog : public ModalDialog {
     public:
-        rail::TicketOrder* existing = nullptr;
+        bool editing = false;
+        rail::TicketOrder existing;
         int created_id = 0;
         std::string ok_msg_;
     protected:
         void CreateControls() override {
-            bool edit = existing != nullptr;
+            bool edit = editing;
             int y = 12;
             MakeStatic(edit ? L"修改订单" : L"购票", 16, y, 350, 20, -1);
             y += 28;
 
             MakeStatic(L"姓名：", 16, y, 90, 20, -1);
-            name_ = MakeEdit(existing ? W(existing->passenger_name).c_str() : L"",
+            name_ = MakeEdit(edit ? W(existing.passenger_name).c_str() : L"",
                 112, y - 4, 300, 24, 2101);
             y += 32;
 
-            MakeStatic(L"出生日期（YYYYMMDD）：", 16, y, 160, 20, -1);
-            birth_ = MakeEdit(existing ? W(rail::format_date(existing->birth_date)).c_str() : L"19900101",
+            MakeStatic(L"出生日期（YYYY-MM-DD）：", 16, y, 160, 20, -1);
+            birth_ = MakeEdit(edit ? W(rail::format_date(existing.birth_date)).c_str() : L"1990-01-01",
                 182, y - 4, 230, 24, 2102);
             y += 32;
 
-            MakeStatic(L"出行日期（YYYYMMDD）：", 16, y, 160, 20, -1);
-            travel_ = MakeEdit(existing ? W(rail::format_date(existing->travel_date)).c_str() : L"",
+            MakeStatic(L"出行日期（YYYY-MM-DD）：", 16, y, 160, 20, -1);
+            travel_ = MakeEdit(edit ? W(rail::format_date(existing.travel_date)).c_str() : L"",
                 182, y - 4, 230, 24, 2103);
             y += 32;
 
@@ -1937,7 +2099,7 @@ namespace ui {
             for (int i = 0; i < rail::kSeatClassCount; ++i)
                 SendMessageW(seat_, CB_ADDSTRING, 0,
                     (LPARAM)W(rail::seat_class_name((rail::SeatClass)i)).c_str());
-            SendMessageW(seat_, CB_SETCURSEL, existing ? (int)existing->seat : 0, 0);
+            SendMessageW(seat_, CB_SETCURSEL, edit ? (int)existing.seat : 0, 0);
             y += 32;
 
             MakeStatic(L"票的类型：", 16, y, 90, 20, -1);
@@ -1945,16 +2107,16 @@ namespace ui {
             for (int i = 0; i < rail::kTicketTypeCount; ++i)
                 SendMessageW(ticket_, CB_ADDSTRING, 0,
                     (LPARAM)W(rail::ticket_type_name((rail::TicketType)i)).c_str());
-            SendMessageW(ticket_, CB_SETCURSEL, existing ? (int)existing->ticket : 0, 0);
+            SendMessageW(ticket_, CB_SETCURSEL, edit ? (int)existing.ticket : 0, 0);
             y += 32;
 
             MakeStatic(L"数量（1-9）：", 16, y, 100, 20, -1);
-            qty_ = MakeEdit(existing ? std::to_wstring(existing->quantity).c_str() : L"1",
+            qty_ = MakeEdit(edit ? std::to_wstring(existing.quantity).c_str() : L"1",
                 122, y - 4, 80, 24, 2106);
             y += 32;
 
             pref_ = MakeCheck(L"优待票（残疾军人/消防救援人员等）", 16, y, 380, 24, 2107);
-            if (existing && existing->passenger == rail::PassengerType::Preferential)
+            if (edit && existing.passenger == rail::PassengerType::Preferential)
                 SendMessageW(pref_, BM_SETCHECK, BST_CHECKED, 0);
             y += 36;
 
@@ -1980,9 +2142,28 @@ namespace ui {
             }
             rail::SpecialRequest sp = SendMessageW(pref_, BM_GETCHECK, 0, 0) == BST_CHECKED
                 ? rail::SpecialRequest::Preferential : rail::SpecialRequest::None;
+
+            rail::TicketSelection preview;
+            std::string preview_error;
+            if (!rail::select_ticket(b, v, sc, tk, sp, preview, preview_error,
+                g.sys->holidays(), qty)) {
+                ShowError(Handle(), preview_error);
+                return;
+            }
+            std::ostringstream detail;
+            detail << (editing ? "确认修改订单？" : "确认购票？")
+                << "\n乘客类型：" << rail::passenger_type_name(preview.passenger)
+                << "\n日期类型：" << rail::day_type_name(preview.day)
+                << "\n票种：" << rail::ticket_type_name(preview.ticket)
+                << "\n数量：" << preview.quantity
+                << "\n占用座位：" << preview.seats_required
+                << "\n单价：" << Money(preview.unit_price) << " 元"
+                << "\n合计：" << Money(preview.total_price) << " 元";
+            if (!Confirm(Handle(), detail.str())) return;
+
             std::string m;
-            if (existing) {
-                if (!g.sys->update_order(existing->id, name, b, v, sc, tk, sp, qty, m)) {
+            if (editing) {
+                if (!g.sys->update_order(existing.id, name, b, v, sc, tk, sp, qty, m)) {
                     ShowError(Handle(), m); return;
                 }
             }
@@ -2005,7 +2186,7 @@ namespace ui {
         if (dlg.DoModal(g.hwndMain, adminMode ? L"管理端-代客下单" : L"购票", 470, 410)) {
             ShowInfo(g.hwndMain, dlg.ok_msg_);
             UpdateStatus();
-            DoAllOrders();
+            if (adminMode) DoAllOrders();
         }
     }
 
@@ -2017,7 +2198,8 @@ namespace ui {
         const auto* o = g.sys->find_by_id(id);
         if (!o) { ShowError(g.hwndMain, "未找到订单。"); return; }
         TicketDialog dlg;
-        dlg.existing = const_cast<rail::TicketOrder*>(o);
+        dlg.editing = true;
+        dlg.existing = *o;
         if (dlg.DoModal(g.hwndMain, L"修改订单", 470, 410)) {
             ShowInfo(g.hwndMain, dlg.ok_msg_);
             UpdateStatus();
@@ -2067,7 +2249,8 @@ namespace ui {
                     rail::Date d; std::string err;
                     if (!rail::parse_date(GetText(edit_), d, err)) { ShowError(Handle(), err); return 0; }
                     std::string msg;
-                    g.sys->add_holiday(d, msg);
+                    bool ok = g.sys->add_holiday(d, msg);
+                    if (ok) ShowInfo(Handle(), msg); else ShowError(Handle(), msg);
                     Refresh(); UpdateStatus(); return 0;
                 }
                 if (id == 2204) {
@@ -2078,7 +2261,8 @@ namespace ui {
                     rail::Date d; std::string err;
                     if (!rail::parse_date(U8(buf), d, err)) { ShowError(Handle(), err); return 0; }
                     std::string msg;
-                    g.sys->remove_holiday(d, msg);
+                    bool ok = g.sys->remove_holiday(d, msg);
+                    if (ok) ShowInfo(Handle(), msg); else ShowError(Handle(), msg);
                     Refresh(); UpdateStatus(); return 0;
                 }
             }
@@ -2091,6 +2275,9 @@ namespace ui {
     void DoHolidayManage() {
         HolidayDialog dlg;
         dlg.DoModal(g.hwndMain, L"高峰日管理", 460, 430);
+        if (g.mode == 2) DoAllOrders();
+        else DoQueryStock();
+        UpdateStatus();
     }
 
     void SwitchMode(int mode) {
@@ -2108,12 +2295,7 @@ namespace ui {
         switch (msg) {
         case WM_CREATE: {
             g.hwndMain = hwnd;
-            g.font = CreateFontW(-15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei");
-            g.titleFont = CreateFontW(-26, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei");
+            RecreateUiFonts();
 
             auto mkModeBtn = [&](const wchar_t* text, int x, int w, int id) {
                 HWND b = CreateWindowExW(0, L"BUTTON", text,
@@ -2127,6 +2309,17 @@ namespace ui {
             g.hwndUserBtn = mkModeBtn(L"旅客端", bx, 98, ID_BTN_USER_MODE);
             g.hwndAdminBtn = mkModeBtn(L"管理端", bx + 104, 98, ID_BTN_ADMIN_MODE);
             g.hwndTimetableBtn = mkModeBtn(L"列车时刻表(CSV)", 10, 195, ID_BTN_TIMETABLE);
+
+            auto mkFontBtn = [&](const wchar_t* text, int id) {
+                HWND b = CreateWindowExW(0, L"BUTTON", text,
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                    0, 70, 42, 28, hwnd, (HMENU)(INT_PTR)id,
+                    GetModuleHandleW(nullptr), nullptr);
+                SendMessageW(b, WM_SETFONT, (WPARAM)g.font, TRUE);
+                return b;
+                };
+            g.hwndFontDown = mkFontBtn(L"A-", ID_BTN_FONT_DOWN);
+            g.hwndFontUp = mkFontBtn(L"A+", ID_BTN_FONT_UP);
 
             g.hwndList = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
                 WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL,
@@ -2247,7 +2440,8 @@ namespace ui {
                 HFONT oldF = (HFONT)SelectObject(hdc, g.font);
                 SetBkMode(hdc, TRANSPARENT);
                 SetTextColor(hdc, RGB(25, 60, 105));
-                RECT tr = bar; tr.left += 10;
+                RECT tr = bar; tr.left += 10; tr.right -= 96;
+                if (tr.right < tr.left) tr.right = tr.left;
                 DrawTextW(hdc, g.statusText.c_str(), -1, &tr,
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 SelectObject(hdc, oldF);
@@ -2260,6 +2454,10 @@ namespace ui {
                 MoveWindow(g.hwndList, 220, 104, w - 232, h - 116, TRUE);
             if (g.hwndTimetableBtn)
                 MoveWindow(g.hwndTimetableBtn, 10, h - 54, 195, 34, TRUE);
+            if (g.hwndFontDown)
+                MoveWindow(g.hwndFontDown, w - 98, 70, 42, 28, TRUE);
+            if (g.hwndFontUp)
+                MoveWindow(g.hwndFontUp, w - 50, 70, 42, 28, TRUE);
             InvalidateRect(hwnd, nullptr, TRUE);
             break;
         }
@@ -2285,6 +2483,8 @@ namespace ui {
                 SwitchMode(2);
                 break;
             case ID_BTN_TIMETABLE: DoShowTimetable(); break;
+            case ID_BTN_FONT_DOWN: ChangeFontSize(hwnd, -kFontStep); break;
+            case ID_BTN_FONT_UP: ChangeFontSize(hwnd, kFontStep); break;
 
             case ID_BTN_QFARE: DoQueryFare(); break;
             case ID_BTN_QSTOCK: DoQueryStock(); break;
@@ -2307,8 +2507,8 @@ namespace ui {
         }
         case WM_DESTROY:
             KillTimer(hwnd, 1);
-            if (g.font) DeleteObject(g.font);
-            if (g.titleFont) DeleteObject(g.titleFont);
+            if (g.font) { DeleteObject(g.font); g.font = nullptr; }
+            if (g.titleFont) { DeleteObject(g.titleFont); g.titleFont = nullptr; }
             if (skins.btnNormal) DeleteObject(skins.btnNormal);
             if (skins.btnHover) DeleteObject(skins.btnHover);
             if (skins.btnDown) DeleteObject(skins.btnDown);
@@ -2337,15 +2537,31 @@ namespace ui {
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
     SetProcessDPIAware();
 
+    wchar_t module_path[MAX_PATH]{};
+    const DWORD path_length = GetModuleFileNameW(nullptr, module_path, MAX_PATH);
+    std::error_code ec;
+    if (path_length > 0 && path_length < MAX_PATH) {
+        std::filesystem::current_path(
+            std::filesystem::path(module_path).parent_path(),
+            ec
+        );
+    }
+    ec.clear();
+    std::filesystem::create_directories("assets", ec);
+    ec.clear();
+    std::filesystem::create_directories("data", ec);
+    ui::LoadUiSettings();
+
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&icc);
 
     Gdiplus::GdiplusStartupInput gdiInput;
     ULONG_PTR gdiToken = 0;
-    Gdiplus::GdiplusStartup(&gdiToken, &gdiInput, nullptr);
-
-    std::error_code ec;
-    std::filesystem::create_directories("data", ec);
+    if (Gdiplus::GdiplusStartup(&gdiToken, &gdiInput, nullptr) != Gdiplus::Ok) {
+        MessageBoxW(nullptr, L"GDI+ 初始化失败。", L"高铁票务系统",
+            MB_OK | MB_ICONERROR);
+        return 1;
+    }
 
     ui::GenerateDefaultAssets();
     ui::LoadSkins();
@@ -2402,3 +2618,5 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
     Gdiplus::GdiplusShutdown(gdiToken);
     return (int)msg.wParam;
 }
+
+#endif  // RAIL_SYSTEM_CORE_ONLY

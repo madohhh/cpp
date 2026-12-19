@@ -17,10 +17,31 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(WIN32)
-    add_executable(rail_ticket_app WIN32 src/rail_ticket.cpp)
-    target_link_libraries(rail_ticket_app PRIVATE user32 gdi32 comctl32)
+    # Windows 使用远端最新的 Win32 图形界面实现。
+    add_executable(rail_ticket_app WIN32 src/RailSystemUI.cpp)
+    target_compile_definitions(rail_ticket_app PRIVATE UNICODE _UNICODE)
+    target_link_libraries(
+        rail_ticket_app
+        PRIVATE
+            user32
+            gdi32
+            comctl32
+            gdiplus
+            msimg32
+    )
+    if(MINGW)
+        target_link_options(
+            rail_ticket_app
+            PRIVATE
+                -municode
+                -static
+                -static-libgcc
+                -static-libstdc++
+                $<$<CONFIG:Release>:-s>
+        )
+    endif()
 else()
-    # macOS/Linux 使用同一份单文件中的跨平台终端 UI。
+    # macOS/Linux 使用已验证单文件中的跨平台终端 UI。
     add_executable(rail_ticket_app src/rail_ticket.cpp)
 endif()
 
@@ -58,6 +79,9 @@ if(BUILD_TESTING)
     enable_project_warnings(rail_ticket_tests)
 
     add_test(NAME rail_core_tests COMMAND rail_ticket_tests)
+    add_executable(rail_system_ui_core_tests tests/TestRailSystemUI.cpp)
+    enable_project_warnings(rail_system_ui_core_tests)
+    add_test(NAME rail_system_ui_core_tests COMMAND rail_system_ui_core_tests)
     add_test(
         NAME sample_data_check
         COMMAND rail_ticket_tests

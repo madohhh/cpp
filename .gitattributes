@@ -6,3 +6,6 @@
 *.md text eol=lf
 *.yml text eol=lf
 *.docx binary
+
+# Historical Windows sources are archived byte-for-byte with CRLF files.
+Legacy/** -text
