@@ -1074,6 +1074,57 @@ namespace ui {
         if (out) out << "font_size=" << g.fontSize << '\n';
     }
 
+    int FontLayoutMetric(int base) {
+        return MulDiv(base, std::max(g.fontSize, kDefaultFontSize), kDefaultFontSize);
+    }
+
+    struct LayoutMetrics {
+        int headerHeight = 0;
+        int statusTop = 0;
+        int statusHeight = 0;
+        int contentTop = 0;
+        int sidebarWidth = 0;
+        int navHeight = 0;
+        int navGap = 0;
+        int modeX = 0;
+        int modeY = 0;
+        int modeWidth = 0;
+        int modeHeight = 0;
+        int modeGap = 0;
+        int titleX = 0;
+        int titleHeight = 0;
+        int logoSize = 0;
+        int logoY = 0;
+        int fontButtonWidth = 0;
+        int fontButtonHeight = 0;
+    };
+
+    LayoutMetrics GetLayoutMetrics() {
+        LayoutMetrics m;
+        m.headerHeight = std::max(64, g.fontSize * 2 + 26);
+        m.statusTop = m.headerHeight + 4;
+        m.statusHeight = std::max(28, g.fontSize + 10);
+        m.contentTop = m.statusTop + m.statusHeight + 8;
+        m.sidebarWidth = std::max(220, g.fontSize * 8 + 20);
+        m.navHeight = std::max(34, g.fontSize + 10);
+        m.navGap = std::max(8, g.fontSize - 16);
+        m.modeWidth = std::max(98, g.fontSize * 4 + 10);
+        m.modeHeight = std::max(32, g.fontSize + 8);
+        m.modeGap = std::max(6, g.fontSize / 3);
+        m.modeY = (m.headerHeight - m.modeHeight) / 2;
+        m.logoSize = std::max(48, g.fontSize + 28);
+        m.logoY = (m.headerHeight - m.logoSize) / 2;
+        m.modeX = skins.logo
+            ? 12 + m.logoSize + 8
+            : 14;
+        m.titleX = m.modeX + m.modeWidth * 2 + m.modeGap +
+            (skins.logo ? 10 : 20);
+        m.titleHeight = std::max(36, g.fontSize + 16);
+        m.fontButtonWidth = std::max(42, g.fontSize + 20);
+        m.fontButtonHeight = std::max(24, m.statusHeight - 4);
+        return m;
+    }
+
     inline uint32_t ARGB(uint8_t a, uint8_t r, uint8_t g, uint8_t b) {
         return ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
     }
@@ -1534,6 +1585,36 @@ namespace ui {
         if (btn) InvalidateRect(btn, nullptr, TRUE);
     }
 
+    struct DialogScaleInfo {
+        HWND parent = nullptr;
+        int percent = 100;
+    };
+
+    BOOL CALLBACK ScaleDialogChildProc(HWND child, LPARAM param) {
+        auto* info = reinterpret_cast<DialogScaleInfo*>(param);
+        if (!info || GetParent(child) != info->parent) return TRUE;
+        RECT rc{};
+        if (!GetWindowRect(child, &rc)) return TRUE;
+        MapWindowPoints(HWND_DESKTOP, info->parent,
+            reinterpret_cast<POINT*>(&rc), 2);
+        MoveWindow(child,
+            MulDiv(rc.left, info->percent, 100),
+            MulDiv(rc.top, info->percent, 100),
+            MulDiv(rc.right - rc.left, info->percent, 100),
+            MulDiv(rc.bottom - rc.top, info->percent, 100),
+            TRUE);
+        return TRUE;
+    }
+
+    void ScaleDialogChildren(HWND parent) {
+        DialogScaleInfo info;
+        info.parent = parent;
+        info.percent = std::max(100,
+            MulDiv(g.fontSize, 100, kDefaultFontSize));
+        EnumChildWindows(parent, ScaleDialogChildProc,
+            reinterpret_cast<LPARAM>(&info));
+    }
+
     // ---------- 模态对话框 ----------
     class ModalDialog {
     public:
@@ -1542,6 +1623,8 @@ namespace ui {
         // clientW / clientH 表示客户区尺寸
         bool DoModal(HWND parent, const wchar_t* title, int clientW, int clientH) {
             parent_ = parent;
+            clientW = FontLayoutMetric(clientW);
+            clientH = FontLayoutMetric(clientH);
             WNDCLASSW wc = {};
             wc.lpfnWndProc = StaticProc;
             wc.hInstance = GetModuleHandleW(nullptr);
@@ -1571,6 +1654,7 @@ namespace ui {
             if (skins.hIconSmall) SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, (LPARAM)skins.hIconSmall);
 
             CreateControls();
+            ScaleDialogChildren(hwnd_);
             EnumChildWindows(hwnd_, SetFontProc, (LPARAM)g.font);
 
             EnableWindow(parent, FALSE);
@@ -1716,6 +1800,8 @@ namespace ui {
     }
 
     // ---------- 列表辅助 ----------
+    void AutoSizeListColumns();
+
     void SetupListColumns(const std::vector<std::pair<std::wstring, int>>& cols) {
         ListView_DeleteAllItems(g.hwndList);
         while (ListView_DeleteColumn(g.hwndList, 0)) {}
@@ -1726,6 +1812,21 @@ namespace ui {
             c.cx = cols[i].second;
             c.pszText = const_cast<wchar_t*>(cols[i].first.c_str());
             ListView_InsertColumn(g.hwndList, (int)i, &c);
+        }
+        AutoSizeListColumns();
+    }
+
+    void AutoSizeListColumns() {
+        if (!g.hwndList) return;
+        const HWND header = ListView_GetHeader(g.hwndList);
+        const int count = header ? Header_GetItemCount(header) : 0;
+        for (int i = 0; i < count; ++i) {
+            ListView_SetColumnWidth(g.hwndList, i, LVSCW_AUTOSIZE);
+            const int contentWidth = ListView_GetColumnWidth(g.hwndList, i);
+            ListView_SetColumnWidth(g.hwndList, i, LVSCW_AUTOSIZE_USEHEADER);
+            const int headerWidth = ListView_GetColumnWidth(g.hwndList, i);
+            ListView_SetColumnWidth(g.hwndList, i,
+                std::max(contentWidth, headerWidth) + 12);
         }
     }
 
@@ -1738,12 +1839,13 @@ namespace ui {
         for (size_t i = 1; i < cols.size(); ++i)
             ListView_SetItemText(g.hwndList, it.iItem, (int)i,
                 const_cast<wchar_t*>(cols[i].c_str()));
+        AutoSizeListColumns();
     }
 
     void RefreshHeader() {
         if (!g.hwndMain) return;
         RECT rc{}; GetClientRect(g.hwndMain, &rc);
-        RECT top{ 0, 0, rc.right, 100 };
+        RECT top{ 0, 0, rc.right, GetLayoutMetrics().contentTop };
         InvalidateRect(g.hwndMain, &top, TRUE);
     }
 
@@ -1764,6 +1866,55 @@ namespace ui {
         RefreshHeader();
     }
 
+    void LayoutMainControls(HWND hwnd) {
+        if (!hwnd) return;
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        const LayoutMetrics m = GetLayoutMetrics();
+        if (g.hwndUserBtn)
+            MoveWindow(g.hwndUserBtn, m.modeX, m.modeY,
+                m.modeWidth, m.modeHeight, TRUE);
+        if (g.hwndAdminBtn)
+            MoveWindow(g.hwndAdminBtn,
+                m.modeX + m.modeWidth + m.modeGap, m.modeY,
+                m.modeWidth, m.modeHeight, TRUE);
+
+        const int navWidth = m.sidebarWidth - 25;
+        int y = m.contentTop;
+        for (HWND button : g.userBtns) {
+            MoveWindow(button, 10, y, navWidth, m.navHeight, TRUE);
+            y += m.navHeight + m.navGap;
+        }
+        y = m.contentTop;
+        for (HWND button : g.adminBtns) {
+            MoveWindow(button, 10, y, navWidth, m.navHeight, TRUE);
+            y += m.navHeight + m.navGap;
+        }
+
+        if (g.hwndList) {
+            MoveWindow(g.hwndList, m.sidebarWidth, m.contentTop,
+                std::max(120, static_cast<int>(rc.right) - m.sidebarWidth - 12),
+                std::max(120, static_cast<int>(rc.bottom) - m.contentTop - 12),
+                TRUE);
+        }
+        if (g.hwndTimetableBtn) {
+            MoveWindow(g.hwndTimetableBtn, 10,
+                std::max(m.contentTop + 5 * (m.navHeight + m.navGap),
+                    static_cast<int>(rc.bottom) - m.navHeight - 20),
+                navWidth, m.navHeight, TRUE);
+        }
+
+        const int upX = static_cast<int>(rc.right) - 8 - m.fontButtonWidth;
+        const int downX = upX - m.fontButtonWidth - 6;
+        const int fontY = m.statusTop + 2;
+        if (g.hwndFontDown)
+            MoveWindow(g.hwndFontDown, downX, fontY,
+                m.fontButtonWidth, m.fontButtonHeight, TRUE);
+        if (g.hwndFontUp)
+            MoveWindow(g.hwndFontUp, upX, fontY,
+                m.fontButtonWidth, m.fontButtonHeight, TRUE);
+    }
+
     void ChangeFontSize(HWND hwnd, int delta) {
         const int next = std::max(kMinFontSize, std::min(kMaxFontSize,
             g.fontSize + delta));
@@ -1772,6 +1923,8 @@ namespace ui {
         RecreateUiFonts();
         EnumChildWindows(hwnd, ApplyFontProc, (LPARAM)g.font);
         SaveUiSettings();
+        LayoutMainControls(hwnd);
+        AutoSizeListColumns();
         UpdateStatus();
         RedrawWindow(hwnd, nullptr, nullptr,
             RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
@@ -2364,6 +2517,7 @@ namespace ui {
 
             ShowUserMode(false);
             ShowAdminMode(false);
+            LayoutMainControls(hwnd);
             SwitchMode(1);
             UpdateStatus();
             SetTimer(hwnd, 1, 80, nullptr);
@@ -2384,6 +2538,7 @@ namespace ui {
         case WM_ERASEBKGND: {
             HDC hdc = (HDC)wp;
             RECT rc; GetClientRect(hwnd, &rc);
+            const LayoutMetrics m = GetLayoutMetrics();
             if (skins.background) {
                 HDC mem = CreateCompatibleDC(hdc);
                 HBITMAP old = (HBITMAP)SelectObject(mem, skins.background);
@@ -2398,23 +2553,24 @@ namespace ui {
             }
 
             if (skins.banner) {
-                DrawBitmapAlpha(hdc, 0, 0, rc.right, 64, skins.banner);
+                DrawBitmapAlpha(hdc, 0, 0, rc.right, m.headerHeight, skins.banner);
             }
             else {
-                RECT br{ 0, 0, rc.right, 64 };
+                RECT br{ 0, 0, rc.right, m.headerHeight };
                 HBRUSH b = CreateSolidBrush(RGB(16, 86, 150));
                 FillRect(hdc, &br, b);
                 DeleteObject(b);
             }
 
             if (skins.logo)
-                DrawBitmapAlpha(hdc, 12, 8, 48, 48, skins.logo);
+                DrawBitmapAlpha(hdc, 12, m.logoY,
+                    m.logoSize, m.logoSize, skins.logo);
 
             if (g.titleFont) {
                 HFONT oldF = (HFONT)SelectObject(hdc, g.titleFont);
                 SetBkMode(hdc, TRANSPARENT);
-                int titleX = skins.logo ? 280 : 236;
-                RECT tr{ titleX, 6, titleX + 340, 42 };
+                const int titleX = m.titleX;
+                RECT tr{ titleX, 2, rc.right - 12, 2 + m.titleHeight };
                 SetTextColor(hdc, RGB(8, 30, 60));
                 OffsetRect(&tr, 1, 1);
                 DrawTextW(hdc, L"高铁票务系统", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -2424,7 +2580,8 @@ namespace ui {
                 SelectObject(hdc, oldF);
 
                 HFONT oldF2 = (HFONT)SelectObject(hdc, g.font);
-                RECT sr{ titleX, 40, titleX + 420, 62 };
+                RECT sr{ titleX, 2 + m.titleHeight,
+                    rc.right - 12, m.headerHeight - 2 };
                 SetTextColor(hdc, RGB(200, 232, 255));
                 DrawTextW(hdc, L"Rail Ticket System · 旅客 / 管理端一体平台",
                     -1, &sr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -2432,7 +2589,8 @@ namespace ui {
             }
 
             if (g.font) {
-                RECT bar{ 8, 68, rc.right - 8, 96 };
+                RECT bar{ 8, m.statusTop, rc.right - 8,
+                    m.statusTop + m.statusHeight };
                 HBRUSH barBr = CreateSolidBrush(RGB(232, 243, 253));
                 FillRect(hdc, &bar, barBr);
                 DeleteObject(barBr);
@@ -2440,7 +2598,8 @@ namespace ui {
                 HFONT oldF = (HFONT)SelectObject(hdc, g.font);
                 SetBkMode(hdc, TRANSPARENT);
                 SetTextColor(hdc, RGB(25, 60, 105));
-                RECT tr = bar; tr.left += 10; tr.right -= 96;
+                RECT tr = bar; tr.left += 10;
+                tr.right -= m.fontButtonWidth * 2 + 18;
                 if (tr.right < tr.left) tr.right = tr.left;
                 DrawTextW(hdc, g.statusText.c_str(), -1, &tr,
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -2449,15 +2608,8 @@ namespace ui {
             return 1;
         }
         case WM_SIZE: {
-            int w = LOWORD(lp), h = HIWORD(lp);
-            if (g.hwndList)
-                MoveWindow(g.hwndList, 220, 104, w - 232, h - 116, TRUE);
-            if (g.hwndTimetableBtn)
-                MoveWindow(g.hwndTimetableBtn, 10, h - 54, 195, 34, TRUE);
-            if (g.hwndFontDown)
-                MoveWindow(g.hwndFontDown, w - 98, 70, 42, 28, TRUE);
-            if (g.hwndFontUp)
-                MoveWindow(g.hwndFontUp, w - 50, 70, 42, 28, TRUE);
+            (void)wp;
+            LayoutMainControls(hwnd);
             InvalidateRect(hwnd, nullptr, TRUE);
             break;
         }
